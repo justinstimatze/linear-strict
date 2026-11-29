@@ -64,6 +64,20 @@ export interface FakeState {
     email: string;
     app?: boolean;
     active: boolean;
+    /** A Linear guest sees only the teams in teamIds. */
+    guest?: boolean;
+    teamIds?: string[];
+  }[];
+  /** User ids watching the main issue; issueSubscribe and issueUnsubscribe change it. */
+  subscribers: string[];
+  /** Subscriptions made on any other issue, such as one just created. */
+  otherSubscriptions: { issueId: string; userId: string }[];
+  /** Teams besides ENG (t-1) that a lookup by key finds, each with its own workflow states. */
+  teams: {
+    id: string;
+    key: string;
+    name: string;
+    states: { id: string; name: string; type: string }[];
   }[];
   labels: { id: string; name: string; isGroup: boolean }[];
   cycles: { id: string; number: number; name: string | null; isActive: boolean; isNext: boolean }[];
@@ -157,6 +171,9 @@ export function fakeState(overrides: Partial<FakeState> = {}): FakeState {
         active: true,
       },
     ],
+    subscribers: [],
+    otherSubscriptions: [],
+    teams: [],
     labels: [
       { id: 'l-bug', name: 'Bug', isGroup: false },
       { id: 'l-triage', name: 'needs-triage', isGroup: false },
@@ -518,6 +535,25 @@ export function fakeGql(state: FakeState): Gql {
         state.relations.push(variables['input'] as FakeState['relations'][number]);
         return { issueRelationCreate: { success: true } };
       case 'StrictIssue_relations':
+        return {
+          issue: {
+            relations: page(
+              state.relations
+                .filter((relation) => relation.issueId === issue.id)
+                .map((relation, i) => ({
+                  id: `r-${String(i)}`,
+                  type: relation.type,
+                  relatedIssue: {
+                    identifier:
+                      state.others.find((other) => other.id === relation.relatedIssueId)
+                        ?.identifier ?? relation.relatedIssueId,
+                    title: '',
+                  },
+                })),
+              variables,
+            ),
+          },
+        };
       case 'StrictIssue_inverseRelations':
       case 'StrictIssue_children': {
         const field = operation.slice('StrictIssue_'.length);
@@ -569,6 +605,15 @@ export function fakeGql(state: FakeState): Gql {
         }
         if (typeof input['title'] === 'string') issue.title = input['title'];
         if (typeof input['stateId'] === 'string') issue.stateId = input['stateId'];
+        if (typeof input['teamId'] === 'string') {
+          const team = state.teams.find((candidate) => candidate.id === input['teamId']);
+          if (team) {
+            issue.team = { id: team.id, key: team.key, name: team.name };
+            // Linear gives a moved ticket an identifier on its new team.
+            issue.identifier = `${team.key}-1`;
+            state.states = team.states;
+          }
+        }
         issue.updatedAt = tick(state);
         return {
           issueUpdate: {
@@ -617,7 +662,53 @@ export function fakeGql(state: FakeState): Gql {
           teams: {
             nodes: nameMatches(variables['key'], 'ENG')
               ? [{ id: 't-1', key: 'ENG', name: 'Engineering' }]
-              : [],
+              : state.teams
+                  .filter((team) => nameMatches(variables['key'], team.key))
+                  .map(({ id, key, name }) => ({ id, key, name })),
+          },
+        };
+      case 'StrictTeamStatesById': {
+        const team = state.teams.find((candidate) => candidate.id === variables['id']);
+        return { team: team ? { states: { nodes: team.states } } : null };
+      }
+      case 'StrictUserAccess': {
+        const user = state.users.find((candidate) => candidate.id === variables['id']);
+        if (!user) return { user: null };
+        return {
+          user: {
+            id: user.id,
+            guest: user.guest ?? false,
+            teams: { nodes: (user.teamIds ?? []).map((id) => ({ id })) },
+          },
+        };
+      }
+      case 'StrictIssueSubscribe':
+      case 'StrictIssueUnsubscribe': {
+        const userId = variables['userId'] as string;
+        if (variables['id'] !== issue.id) {
+          state.otherSubscriptions.push({ issueId: String(variables['id']), userId });
+          return { issueSubscribe: { success: true } };
+        }
+        state.subscribers = state.subscribers.filter((id) => id !== userId);
+        if (operation === 'StrictIssueSubscribe') state.subscribers.push(userId);
+        const key = operation === 'StrictIssueSubscribe' ? 'issueSubscribe' : 'issueUnsubscribe';
+        return { [key]: { success: true } };
+      }
+      case 'StrictIssue_subscribers':
+        return {
+          issue: {
+            subscribers: page(
+              state.subscribers.map((id) => {
+                const user = state.users.find((candidate) => candidate.id === id);
+                return {
+                  id,
+                  name: user?.name ?? id,
+                  displayName: user?.displayName ?? id,
+                  app: user?.app ?? false,
+                };
+              }),
+              variables,
+            ),
           },
         };
       case 'StrictOverlap': {

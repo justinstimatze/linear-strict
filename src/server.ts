@@ -86,5 +86,10 @@ export function unknownArguments(
     ...(viaFields.length > 0
       ? [`Set ${viaFields.join(', ')} with set_fields after this call.`]
       : []),
+    ...(unknown.includes('duplicate_of')
+      ? [
+          'A duplicate relation is set by comment kind closed_by with relation "duplicate" and closed_by naming the original; then set_status Duplicate.',
+        ]
+      : []),
   ].join(' ');
 }
