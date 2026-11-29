@@ -185,3 +185,110 @@ describe('set_fields', () => {
     expect(state.updates).toEqual([]);
   });
 });
+
+describe('set_fields subscribers', () => {
+  it('subscribes and unsubscribes each named person, one call per person', async () => {
+    const { state, strict } = setup({ subscribers: ['u-grace'] });
+    const result = await strict.setFields('ENG-1', {
+      add_subscribers: ['Ada'],
+      remove_subscribers: ['grace@example.com'],
+    });
+    expect(state.subscribers).toEqual(['u-ada']);
+    expect(state.calls.map((c) => c.operation)).toEqual(
+      expect.arrayContaining(['StrictIssueSubscribe', 'StrictIssueUnsubscribe']),
+    );
+    expect(state.updates).toEqual([]);
+    expect(result).toMatchObject({ subscribers_added: ['Ada'], subscribers_removed: ['Grace'] });
+  });
+
+  it('refuses the whole call on an unknown name and writes nothing', async () => {
+    const { state, strict } = setup();
+    await expect(
+      strict.setFields('ENG-1', { priority: 2, add_subscribers: ['Ada', 'Nobody'] }),
+    ).rejects.toThrow(/No active user "Nobody"/);
+    expect(state.subscribers).toEqual([]);
+    expect(state.updates).toEqual([]);
+  });
+
+  it('refuses a guest who cannot see the ticket team, naming them', async () => {
+    const { state, strict } = setup();
+    state.users.push({
+      id: 'u-lin',
+      name: 'Lin',
+      displayName: 'Lin',
+      email: 'lin@example.com',
+      active: true,
+      guest: true,
+      teamIds: ['t-9'],
+    });
+    await expect(strict.setFields('ENG-1', { add_subscribers: ['Lin'] })).rejects.toThrow(
+      /Lin is a guest.*ENG/,
+    );
+    expect(state.subscribers).toEqual([]);
+  });
+
+  it('subscribes a guest who is on the ticket team', async () => {
+    const { state, strict } = setup();
+    state.users.push({
+      id: 'u-lin',
+      name: 'Lin',
+      displayName: 'Lin',
+      email: 'lin@example.com',
+      active: true,
+      guest: true,
+      teamIds: ['t-1'],
+    });
+    await strict.setFields('ENG-1', { add_subscribers: ['Lin'] });
+    expect(state.subscribers).toEqual(['u-lin']);
+  });
+
+  it('get_issue lists who watches the ticket', async () => {
+    const { strict } = setup({ subscribers: ['u-ada'] });
+    const read = await strict.getIssue('ENG-1');
+    expect(read.subscribers).toEqual(['Ada']);
+  });
+});
+
+describe('set_fields team', () => {
+  const ops = {
+    id: 't-2',
+    key: 'OPS',
+    name: 'Operations',
+    states: [
+      { id: 'o-todo', name: 'Todo', type: 'unstarted' },
+      { id: 'o-doing', name: 'Doing', type: 'started' },
+    ],
+  };
+
+  it('moves the ticket and maps its state by name', async () => {
+    const { state, strict } = setup({ teams: [ops] });
+    const result = await strict.setFields('ENG-1', { team: 'ops' });
+    expect(state.updates).toEqual([{ teamId: 't-2', stateId: 'o-todo' }]);
+    expect(result.changed).toContain('team (OPS, state Todo)');
+    expect(result).toMatchObject({ identifier: 'OPS-1', moved_from: 'ENG-1' });
+  });
+
+  it('refuses when the target team has no state of that name, listing its states', async () => {
+    const { state, strict } = setup({ teams: [ops] });
+    state.issue.stateId = 's-progress';
+    await expect(strict.setFields('ENG-1', { team: 'OPS' })).rejects.toThrow(
+      /OPS has no state "In Progress".*Todo, Doing/,
+    );
+    expect(state.updates).toEqual([]);
+  });
+
+  it('refuses team-scoped fields in the same call', async () => {
+    const { state, strict } = setup({ teams: [ops] });
+    await expect(strict.setFields('ENG-1', { team: 'OPS', add_labels: ['bug'] })).rejects.toThrow(
+      /Move the team first/,
+    );
+    expect(state.updates).toEqual([]);
+  });
+
+  it('refuses an unknown team key', async () => {
+    const { strict } = setup();
+    await expect(strict.setFields('ENG-1', { team: 'NOPE' })).rejects.toThrow(
+      /No team with key "NOPE"/,
+    );
+  });
+});

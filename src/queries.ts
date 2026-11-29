@@ -86,6 +86,14 @@ export const PR_LINK = `mutation StrictPrLink($issueId: String!, $url: String!) 
   attachmentLinkGitHubPR(issueId: $issueId, url: $url, linkKind: contributes) { success attachment { url metadata } }
 }`;
 
+export const ISSUE_SUBSCRIBE = `mutation StrictIssueSubscribe($id: String!, $userId: String!) {
+  issueSubscribe(id: $id, userId: $userId) { success }
+}`;
+export const ISSUE_UNSUBSCRIBE = `mutation StrictIssueUnsubscribe($id: String!, $userId: String!) {
+  issueUnsubscribe(id: $id, userId: $userId) { success }
+}`;
+export const SUBSCRIBERS_QUERY = connectionQuery('subscribers', 'id name displayName app');
+
 export const RELATION_CREATE = `mutation StrictRelationCreate($input: IssueRelationCreateInput!) {
   issueRelationCreate(input: $input) { success }
 }`;

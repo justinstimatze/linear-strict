@@ -89,6 +89,7 @@ const GET_ISSUE_OUTPUT = shape({
   description_edits: ['array', 'Who changed the description and when, oldest first'],
   relations: ['array', 'Blocks, duplicates and related tickets, both directions'],
   children: ['array', 'Sub-issues'],
+  subscribers: ['array', 'Who watches the ticket and is notified of changes, by name'],
   pull_requests: ['array', 'Linked GitHub PRs with status, target branch and merge time'],
   attachments: ['array', 'Other attachments'],
   claim: [
@@ -158,7 +159,7 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
   {
     name: 'get_issue',
     description:
-      'Read one ticket whole: full description, every comment oldest-first (all pages), who edited the description and when, relations, children, attachments. `omitted` lists anything not returned; an empty list means nothing was left out. `findings` lists format problems in the description and `drift.unreconciled_comments` lists comments the description may not reflect yet, and `drift.edited_after_reconcile` comments edited after it accounted for them. When drift.needs_reconcile is true, fold what those comments establish into the description with set_state (reconciled_through = newest comment id) before acting on the ticket. Tickets written from other clients get repaired this way. Pass issue.description_sha as base to the write that patches the description.',
+      'Read one ticket whole: full description, every comment oldest-first (all pages), who edited the description and when, relations, subscribers, children, attachments. `omitted` lists anything not returned; an empty list means nothing was left out. `findings` lists format problems in the description and `drift.unreconciled_comments` lists comments the description may not reflect yet, and `drift.edited_after_reconcile` comments edited after it accounted for them. When drift.needs_reconcile is true, fold what those comments establish into the description with set_state (reconciled_through = newest comment id) before acting on the ticket. Tickets written from other clients get repaired this way. Pass issue.description_sha as base to the write that patches the description.',
     input_schema: { type: 'object', properties: { issue: ISSUE_ARG }, required: ['issue'] },
     output_schema: GET_ISSUE_OUTPUT,
     annotations: READ,
@@ -511,7 +512,7 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
   {
     name: 'set_status',
     description:
-      'Move a ticket to a workflow state by name. Moving to a completed state (Done) needs a Done when section with every item ticked and cited, any cited PR linked here merged, a linked PR merged into the main branch when any merged at all (link a promotion PR with set_fields link_prs), and your claim, and refuses, returning the diff, if the description changed since you claimed it. Moving a ticket labelled release-note or release-note-selfhost to Merged, Verify or a completed state without a well-formed Release note line returns release_note_missing (write the line with set_state), or is refused where the server sets LINEAR_STRICT_RELEASE_NOTE_GATE=block. This call carries no evidence of its own: write it into the description with set_state first, where this check and any close gate a project hooks onto this tool read it. Moving to a canceled state skips those checks, so it needs reason, which is posted as a comment.',
+      'Move a ticket to a workflow state by name. Moving to a completed state (Done) needs a Done when section with every item ticked and cited, any cited PR linked here merged, a linked PR merged into the main branch when any merged at all (link a promotion PR with set_fields link_prs), and your claim, and refuses, returning the diff, if the description changed since you claimed it. Moving a ticket labelled release-note or release-note-selfhost to Merged, Verify or a completed state without a well-formed Release note line returns release_note_missing (write the line with set_state), or is refused where the server sets LINEAR_STRICT_RELEASE_NOTE_GATE=block. This call carries no evidence of its own: write it into the description with set_state first, where this check and any close gate a project hooks onto this tool read it. Moving to a canceled state skips those checks, so it needs reason, which is posted as a comment. A duplicate state needs a duplicate relation first: post comment kind closed_by with relation "duplicate", then set the state. A closed PR titled DO NOT MERGE into the main branch, cited as a deliberate injury that shows a gate going red, passes the merged check and is named in injury_drafts.',
     input_schema: {
       type: 'object',
       properties: {
@@ -531,7 +532,7 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
   {
     name: 'set_fields',
     description:
-      "Change a ticket's fields other than its content: title, priority, assignee or delegate, labels (release_note sets the release-note pair), cycle, project, milestone, parent, due date, estimate, relations to other tickets, and linked GitHub pull requests. The description changes only through set_state and the workflow state only through set_status. Names are resolved to ids first and the whole call is refused if any is unknown or ambiguous, so nothing is half-applied. Taking a ticket from its current assignee needs take_over; another agent's ticket is refused, and so is one delegated to someone else unless it is assigned to the human this identity acts for (LINEAR_PRINCIPAL_ID): then take_over moves the delegation and a comment records it.",
+      "Change a ticket's fields other than its content: title, priority, assignee or delegate, labels (release_note sets the release-note pair), cycle, project, milestone, parent, due date, estimate, relations to other tickets, linked GitHub pull requests, watchers (add_subscribers, remove_subscribers), and the team (team moves the ticket, keeping its state by name; Linear gives it a new identifier, returned with moved_from). The description changes only through set_state and the workflow state only through set_status. Names are resolved to ids first and the whole call is refused if any is unknown or ambiguous, so nothing is half-applied. Taking a ticket from its current assignee needs take_over; another agent's ticket is refused, and so is one delegated to someone else unless it is assigned to the human this identity acts for (LINEAR_PRINCIPAL_ID): then take_over moves the delegation and a comment records it.",
     input_schema: {
       type: 'object',
       properties: {
@@ -597,6 +598,22 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
           description:
             "GitHub pull request URLs to link to this ticket, such as the promotion PR that carried the work to main. Linear's GitHub integration then records where each merged, which the Done gate reads.",
         },
+        add_subscribers: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'People to add as watchers: name, display name, email or id, or "me". A guest who is not on the ticket\'s team is refused, since they could not open it.',
+        },
+        remove_subscribers: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'People to stop watching the ticket',
+        },
+        team: {
+          type: 'string',
+          description:
+            "Team key to move the ticket to. It keeps its workflow state by name and is refused, listing the target team's states, when that team has none of the name. Labels, cycle, milestone and subscribers resolve against the team, so set them in a second call.",
+        },
       },
       required: ['issue'],
     },
@@ -643,6 +660,12 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
           type: 'string',
           description:
             "Required of an agent filing onto a product team, when the server routes agents' own work to a team of its own: one sentence of at most 300 characters on who notices this once it is done and what changes for them. A reviewer model reads it against the ticket, and the filing is refused, pointing at the agents' team, when it reads as the agents' own work (CI, tests, gates, hooks, agent tooling, ticket bookkeeping). Posted on the new ticket.",
+        },
+        subscribers: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'People to add as watchers once the ticket exists, resolved like set_fields add_subscribers before anything is filed',
         },
       },
       required: ['team', 'title'],
@@ -792,6 +815,9 @@ function fieldChanges(args: Args): FieldChanges {
     blocks: strings(args, 'blocks'),
     blocked_by: strings(args, 'blocked_by'),
     link_prs: strings(args, 'link_prs'),
+    add_subscribers: strings(args, 'add_subscribers'),
+    remove_subscribers: strings(args, 'remove_subscribers'),
+    team: opt(args, 'team'),
   };
 }
 
@@ -931,6 +957,7 @@ export function strictToolHandlers(
         distinct_from: strings(args, 'distinct_from'),
         noticed_by: opt(args, 'noticed_by'),
         release_note: releaseNoteArg(args['release_note']),
+        subscribers: strings(args, 'subscribers'),
       }),
     ),
   };

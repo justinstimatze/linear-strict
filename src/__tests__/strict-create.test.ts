@@ -81,6 +81,25 @@ describe('create_issue', () => {
     expect(result.home_note).toMatch(/no open projects/);
   });
 
+  it('subscribes the named watchers once the ticket exists', async () => {
+    const { state, strict } = setup({ projects: [] });
+    const result = await strict.createIssue({
+      team: 'ENG',
+      title: 'Logs keep chats',
+      subscribers: ['Ada'],
+    });
+    expect(state.otherSubscriptions).toEqual([{ issueId: 'new-101', userId: 'u-ada' }]);
+    expect(result).toMatchObject({ subscribers: ['Ada'] });
+  });
+
+  it('refuses an unknown watcher before filing anything', async () => {
+    const { state, strict } = setup({ projects: [] });
+    await expect(
+      strict.createIssue({ team: 'ENG', title: 'Logs keep chats', subscribers: ['Nobody'] }),
+    ).rejects.toThrow(/No active user "Nobody"/);
+    expect(state.created).toEqual([]);
+  });
+
   it("puts a sub-ticket in its parent's project", async () => {
     const { state, strict } = setup();
     state.issue.project = { id: 'p-alpha', name: 'Alpha launch' };

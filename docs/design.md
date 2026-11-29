@@ -53,6 +53,12 @@ Facts git can derive (a PR's state, whether it is on main) keep coming from git,
 
 **No Agent Sessions.** Linear's Agent Sessions and Activities are built for an agent that Linear dispatches and watches: an app installed by a workspace admin with `actor=app`, a webhook it must answer within 5 seconds, and a first activity within 10 seconds or the session shows as unresponsive. The agents this server is for run on someone's machine, started by a person, and use Linear as the task list they share with the rest of the team; their logs are local, and there is no webhook for Linear to call. Everything they do is recorded in the ticket itself, in the description and in typed comments that every Linear client shows. A team that runs agents Linear dispatches should use Sessions for them.
 
+**Watchers are added one at a time.** `issueUpdate` takes `subscriberIds`, but that replaces the whole set, so adding one watcher that way drops everyone already watching. `set_fields` calls `issueSubscribe` per person instead. A Linear guest sees only the teams they were added to, and a subscription to a ticket on another team reports success while notifying no one who can open it, so it is refused.
+
+**A team move keeps the ticket.** Re-filing on the right team loses the comment history and leaves a duplicate to close. `set_fields` `team` moves it with `issueUpdate`. States belong to a team, so the state is kept by name or the move is refused with the target team's states listed. Guessing a state there would put work in a column nobody chose.
+
+**An injury draft can prove a gate.** To show a gate goes red, a project opens a PR that breaks the code on purpose, titled DO NOT MERGE, then closes it. That PR is evidence, and refusing it as "not merged" sends the agent looking for a workaround. The server sees only the attachment's title, status and branch, so it accepts a closed PR into the main branch with that title, and says the commit check is left to the repository's hook, which can read the commits.
+
 **A hands-off label, enforced in the server.** A prompt telling agents to leave some tickets alone is advice; a refused write isn't.
 
 **A standalone package.** It began as a fork of `tacticlaunch/mcp-linear`, which shipped about 195 tools; the strict tools hid them behind an allowlist. Now it holds only its own tools, with GraphQL over `fetch` and one runtime dependency. The OAuth login is the one part kept from the fork.

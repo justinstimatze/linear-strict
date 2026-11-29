@@ -61,6 +61,14 @@ describe('unknown arguments', () => {
     );
   });
 
+  it('points duplicate_of at the closed_by comment, on any tool', () => {
+    for (const name of ['set_status', 'set_fields']) {
+      expect(unknownArguments(tool(name), ['duplicate_of'], tool('set_fields'))).toContain(
+        'comment kind closed_by with relation "duplicate"',
+      );
+    }
+  });
+
   it('points a field on create_issue at set_fields', () => {
     expect(unknownArguments(tool('create_issue'), ['assignee'], tool('set_fields'))).toContain(
       'Set assignee with set_fields after this call.',

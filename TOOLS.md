@@ -8,7 +8,7 @@ The server advertises the tools below and registers no MCP resources or prompts.
 
 ### `get_issue`
 
-The whole ticket: full description, every comment oldest first across all pages, who edited the description and when, relations, children, linked pull requests and other attachments.
+The whole ticket: full description, every comment oldest first across all pages, who edited the description and when, relations, subscribers, children, linked pull requests and other attachments.
 
 | Argument | Required | |
 |---|---|---|
@@ -205,7 +205,9 @@ Moves the ticket to a workflow state by name. A completed state needs a `Done wh
 | `state` | yes | State name, e.g. `Done` |
 | `reason` | | Why the work stops. Required for a canceled state, which skips the Done checks; posted as a comment |
 
-A cited PR whose merge status Linear's GitHub integration didn't record passes, and the result names it under `unchecked_prs`. If the linked PRs couldn't be read, the main-branch check is skipped and `unchecked_branch` says so.
+A cited PR whose merge status Linear's GitHub integration didn't record passes, and the result names it under `unchecked_prs`. If the linked PRs couldn't be read, the main-branch check is skipped and `unchecked_branch` says so. A cited PR that is closed, targets the main branch and has a title starting `DO NOT MERGE` (or `do-not-merge`) is taken as a deliberate injury that shows a gate going red: it passes, and `injury_drafts` names it. Linear doesn't give a PR's commits, so whether each one is on main or names itself the injury is left to the repository's own hook.
+
+A state of type duplicate needs a duplicate relation, which Linear itself enforces. The server checks first and refuses with the way to make one: `comment` kind `closed_by` with `relation: "duplicate"` and `closed_by` naming the original. A `duplicate_of` argument on any tool is refused with the same pointer.
 
 ### `set_fields`
 
@@ -214,6 +216,10 @@ Changes the fields that are not the ticket's content: title, priority (0 none to
 Names resolve to ids before anything is written: a user by name, display name, email or `"me"`; labels on the ticket's team or the workspace (not created here); a cycle by number, `"current"` or `"next"`; a project by name or id; a milestone in the ticket's project. Anything unknown or ambiguous refuses the whole call. `null` clears a field.
 
 Changing a person's assignment needs `take_over: true`. A ticket assigned to another agent, or delegated to someone else, is refused. Relations are added after the field update: `related_to`, `blocks`, and `blocked_by` each take issue identifiers. `link_prs` takes GitHub pull request URLs and links each to the ticket, after the relations. Linear's GitHub integration records where each PR merged, and the result's `prs_linked` gives the target branch when Linear already knows it. A URL that isn't a pull request refuses the whole call before anything is written.
+
+`add_subscribers` and `remove_subscribers` take people, resolved like `assignee`, and call `issueSubscribe` or `issueUnsubscribe` once per person after the update. `issueUpdate`'s `subscriberIds` would replace everyone already watching, so it is never used. A Linear guest who is not on the ticket's team is refused, since a subscription would reach someone who can't open the ticket. `get_issue` lists `subscribers` by name.
+
+`team` takes a team key and moves the ticket with `issueUpdate`. Workflow states belong to a team, so it keeps its state only by name; when the target team has no state of that name, the call is refused and lists the target team's states. Labels, cycle, milestone and subscribers are resolved against the ticket's team, so a call with `team` refuses them; set them in a second call. Linear gives the moved ticket a new identifier: the result's `identifier` is the new one and `moved_from` the old.
 
 ### `create_issue`
 
@@ -232,6 +238,7 @@ The result also has `your_unclaimed`: the tickets this identity filed on the tea
 | `project_id` | one of these | |
 | `new_because` | | Why the work is none of the close tickets, at most 300 characters |
 | `distinct_from` | with `new_because` | Each close ticket's identifier |
+| `subscribers` | | People to add as watchers, resolved like `set_fields` `add_subscribers` before anything is filed; the result lists who was subscribed |
 
 ### `whoami`
 

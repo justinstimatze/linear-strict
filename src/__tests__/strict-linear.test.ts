@@ -1366,3 +1366,97 @@ describe('base: the description a patch was written against', () => {
     expect(state.comments).toHaveLength(0);
   });
 });
+
+describe('set_status Duplicate', () => {
+  const withDuplicate = (state: FakeState) =>
+    state.states.push({ id: 's-dup', name: 'Duplicate', type: 'duplicate' });
+
+  it('refuses before Linear does when no duplicate relation exists, naming closed_by', async () => {
+    const { state, strict } = setup();
+    withDuplicate(state);
+    await expect(strict.setStatus('ENG-1', 'Duplicate')).rejects.toThrow(
+      /no duplicate relation.*comment kind closed_by with relation "duplicate"/,
+    );
+    expect(state.issue.stateId).toBe('s-todo');
+  });
+
+  it('a related relation does not count', async () => {
+    const { state, strict } = setup();
+    withDuplicate(state);
+    state.relations.push({ issueId: 'issue-1', relatedIssueId: 'issue-2', type: 'related' });
+    await expect(strict.setStatus('ENG-1', 'Duplicate')).rejects.toThrow(/closed_by/);
+  });
+
+  it('moves once the duplicate relation exists', async () => {
+    const { state, strict } = setup();
+    withDuplicate(state);
+    state.relations.push({ issueId: 'issue-1', relatedIssueId: 'issue-2', type: 'duplicate' });
+    await expect(strict.setStatus('ENG-1', 'Duplicate')).resolves.toMatchObject({
+      state: 'Duplicate',
+    });
+  });
+});
+
+describe('a closed DO NOT MERGE injury draft cited in Done when', () => {
+  const cite = async (
+    strict: StrictLinear,
+    state: FakeState,
+    pr: { title: string; status: string; targetBranch: string },
+  ) => {
+    state.attachments.push({
+      title: pr.title,
+      url: 'https://github.com/o/r/pull/12',
+      sourceType: 'github',
+      metadata: { number: 12, status: pr.status, draft: false, targetBranch: pr.targetBranch },
+    });
+    await strict.setState('ENG-1', [
+      {
+        section: 'Done when',
+        mode: 'replace',
+        body: '- [x] `npm test` passes · `npm test` → 142 passed\n- [x] the gate goes red on injured code · PR #12',
+      },
+    ]);
+    await strict.claim('ENG-1');
+  };
+
+  it('passes, and says the commit check was left to the repo', async () => {
+    const { state, strict } = setup();
+    await cite(strict, state, {
+      title: 'DO NOT MERGE: injure the parser to show the gate',
+      status: 'closed',
+      targetBranch: 'main',
+    });
+    const result = await strict.setStatus('ENG-1', 'Done');
+    expect(result).toMatchObject({ state: 'Done' });
+    expect(result).toHaveProperty('injury_drafts');
+    expect(String((result as Record<string, unknown>)['injury_drafts'])).toMatch(
+      /PR #12.*repo's own hook/,
+    );
+  });
+
+  it('still refuses a closed PR with an ordinary title', async () => {
+    const { state, strict } = setup();
+    await cite(strict, state, { title: 'Fix the parser', status: 'closed', targetBranch: 'main' });
+    await expect(strict.setStatus('ENG-1', 'Done')).rejects.toThrow(/which is closed, not merged/);
+  });
+
+  it('still refuses an open DO NOT MERGE PR', async () => {
+    const { state, strict } = setup();
+    await cite(strict, state, {
+      title: 'do-not-merge injury',
+      status: 'open',
+      targetBranch: 'main',
+    });
+    await expect(strict.setStatus('ENG-1', 'Done')).rejects.toThrow(/which is open, not merged/);
+  });
+
+  it('still refuses a closed DO NOT MERGE PR into another branch', async () => {
+    const { state, strict } = setup();
+    await cite(strict, state, {
+      title: 'DO NOT MERGE injury',
+      status: 'closed',
+      targetBranch: 'feature-x',
+    });
+    await expect(strict.setStatus('ENG-1', 'Done')).rejects.toThrow(/which is closed, not merged/);
+  });
+});
