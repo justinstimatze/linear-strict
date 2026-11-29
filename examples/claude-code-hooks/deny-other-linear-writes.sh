@@ -10,7 +10,7 @@ set -uo pipefail
 payload=$(cat)
 tool=$(jq -r '.tool_name // ""' <<<"$payload")
 
-fields="set_fields (priority, labels, assignee, delegate, cycle, project, milestone, parent, due date, estimate, relations)"
+fields="set_fields (priority, labels, assignee, delegate, cycle, project, milestone, parent, due date, estimate, relations, subscribers, team)"
 case "${tool##*__}" in
 save_issue | linear_updateIssue)
   instead="set_state for the description, set_status for the workflow state, $fields, or create_issue for a new ticket"
@@ -28,9 +28,11 @@ save_comment | linear_createComment)
 delete_comment | linear_updateComment | linear_deleteComment)
   instead="comment (kinds evidence, correction, ask, answer, closed_by); comments are not edited or deleted"
   ;;
-linear_archiveIssue | linear_transferIssue)
-  instead="set_status (a canceled or duplicate state) or comment kind closed_by"
+linear_archiveIssue)
+  instead="set_status (a canceled state, or a duplicate state after comment kind closed_by with relation duplicate)"
   ;;
+linear_transferIssue) instead="set_fields team" ;;
+linear_subscribeToIssue | linear_unsubscribeFromIssue) instead="set_fields add_subscribers or remove_subscribers" ;;
 linear_setIssuePriority | linear_assignIssue | linear_addIssueLabel | linear_removeIssueLabel | \
   linear_addIssueToCycle | linear_removeIssueFromCycle | linear_addIssueToProject | linear_removeIssueFromProject | \
   linear_convertIssueToSubtask | linear_createIssueRelation)

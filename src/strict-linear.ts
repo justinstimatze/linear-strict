@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { type FieldChanges, findUser, resolveFields } from './fields.js';
+import {
+  type FieldChanges,
+  findUser,
+  type Person,
+  resolveFields,
+  resolveSubscribers,
+} from './fields.js';
 import type { ClaimRecord, ClaimStore } from './claims.js';
 import { diffOps, lineDiff } from './diff.js';
 import { type PmNode, renderMarkdown } from './prosemirror.js';
@@ -73,6 +79,9 @@ import {
   PR_LINK,
   RELATION_CREATE,
   RELATIONS_QUERY,
+  ISSUE_SUBSCRIBE,
+  ISSUE_UNSUBSCRIBE,
+  SUBSCRIBERS_QUERY,
   SEARCH_ISSUES_QUERY,
   TEAM_BY_KEY_QUERY,
   TEAM_STATES_QUERY,
@@ -165,6 +174,8 @@ import { noticedByArg, routeRefusal, type RouteVerdict, type TeamRouting } from 
  * merged, closed and draft, plus a few with no status at all (2026-09-27).
  */
 const NOT_MERGED = ['open', 'closed', 'draft'];
+/** A PR opened only to injure code and show a gate going red, then closed unmerged. */
+const INJURY_DRAFT_TITLE = /^do[ -]not[ -]merge/i;
 
 /** Pages of issue history get_issue reads; see getIssue. */
 const HISTORY_PAGES = 2;
@@ -204,7 +215,8 @@ export interface CreateIssueArgs {
   /** On a product team, who notices this once it's done and what changes for them. */
   noticed_by?: string | undefined;
   /** Whether a visitor to production will notice this once it ships. */
-  release_note?: ReleaseNote | undefined;
+  release_note?: ReleaseNote | undefined; /** People to subscribe as watchers. */
+  subscribers?: string[] | undefined;
 }
 
 export interface StrictLinearOptions {
@@ -612,26 +624,32 @@ export class StrictLinear {
 
     // Comments are the point of this read, so a failed first page fails the
     // call rather than degrading to a description-only answer.
-    const [comments, history, relations, inverse, children, attachments] = await Promise.all([
-      paginate<CommentNode>(
-        'comments',
-        this.connection<CommentNode>(COMMENTS_QUERY, issue.id, 'comments'),
-      ),
-      // Linear returns history newest first and logs every field change there, so a busy ticket's
-      // history runs to many pages. The latest description edit is near the top; the whole record
-      // of description versions is description_history's job.
-      this.soft<HistoryNode>(
-        'history',
-        HISTORY_QUERY,
-        issue.id,
-        HISTORY_PAGES,
-        `only the latest ${String(HISTORY_PAGES * PAGE_SIZE)} history entries were read; description_edits lists the edits among them, and description_history has every version`,
-      ),
-      this.soft<RelationNode>('relations', RELATIONS_QUERY, issue.id),
-      this.soft<InverseRelationNode>('inverseRelations', INVERSE_RELATIONS_QUERY, issue.id),
-      this.soft<ChildNode>('children', CHILDREN_QUERY, issue.id),
-      this.soft<AttachmentNode>('attachments', ATTACHMENTS_QUERY, issue.id),
-    ]);
+    const [comments, history, relations, inverse, children, attachments, subscribers] =
+      await Promise.all([
+        paginate<CommentNode>(
+          'comments',
+          this.connection<CommentNode>(COMMENTS_QUERY, issue.id, 'comments'),
+        ),
+        // Linear returns history newest first and logs every field change there, so a busy ticket's
+        // history runs to many pages. The latest description edit is near the top; the whole record
+        // of description versions is description_history's job.
+        this.soft<HistoryNode>(
+          'history',
+          HISTORY_QUERY,
+          issue.id,
+          HISTORY_PAGES,
+          `only the latest ${String(HISTORY_PAGES * PAGE_SIZE)} history entries were read; description_edits lists the edits among them, and description_history has every version`,
+        ),
+        this.soft<RelationNode>('relations', RELATIONS_QUERY, issue.id),
+        this.soft<InverseRelationNode>('inverseRelations', INVERSE_RELATIONS_QUERY, issue.id),
+        this.soft<ChildNode>('children', CHILDREN_QUERY, issue.id),
+        this.soft<AttachmentNode>('attachments', ATTACHMENTS_QUERY, issue.id),
+        this.soft<{ id: string; name: string; displayName?: string; app?: boolean | null }>(
+          'subscribers',
+          SUBSCRIBERS_QUERY,
+          issue.id,
+        ),
+      ]);
 
     const omitted: Omission[] = [
       ...comments.omitted,
@@ -640,6 +658,7 @@ export class StrictLinear {
       ...inverse.omitted,
       ...children.omitted,
       ...attachments.omitted,
+      ...subscribers.omitted,
       ...cappedFields(issue),
     ];
 
@@ -692,6 +711,7 @@ export class StrictLinear {
       comment_order: 'oldest first, by createdAt',
       description_edits: descriptionEdits(history.nodes),
       relations: relationsOut(relations.nodes, inverse.nodes),
+      subscribers: subscribers.nodes.map((person) => nameOf(person)),
       children: children.nodes,
       pull_requests: prs,
       releases: releasesOut(issue.releases?.nodes ?? []),
@@ -1801,16 +1821,21 @@ export class StrictLinear {
         remove_labels: [...(changes.remove_labels ?? []), ...remove.filter(has)],
       };
     }
-    const { input, changed, relations, pullRequests, delegateTakenFrom } = await resolveFields(
-      this.gql,
-      issue,
-      { ...viewer, principalId: this.principal?.userId },
-      changes,
-    );
+    const { input, changed, relations, pullRequests, delegateTakenFrom, subscribe, unsubscribe } =
+      await resolveFields(
+        this.gql,
+        issue,
+        { ...viewer, principalId: this.principal?.userId },
+        changes,
+      );
 
     let updatedAt = issue.updatedAt;
-    if (Object.keys(input).length > 0)
-      updatedAt = (await this.updateIssue(issue.id, input)).updatedAt;
+    let identifier = issue.identifier;
+    if (Object.keys(input).length > 0) {
+      const updated = await this.updateIssue(issue.id, input);
+      updatedAt = updated.updatedAt;
+      identifier = updated.identifier;
+    }
 
     let takeOverComment: string | undefined;
     if (delegateTakenFrom) {
@@ -1846,6 +1871,36 @@ export class StrictLinear {
       added.push(relation.label);
     }
 
+    // One call per person: issueUpdate's subscriberIds replaces the whole set and would drop anyone already watching.
+    const subscribed: string[] = [];
+    const unsubscribed: string[] = [];
+    for (const [people, mutation, done] of [
+      [subscribe, ISSUE_SUBSCRIBE, subscribed],
+      [unsubscribe, ISSUE_UNSUBSCRIBE, unsubscribed],
+    ] as const) {
+      for (const person of people) {
+        try {
+          const data = await this.gql<Record<string, { success: boolean }>>(mutation, {
+            id: issue.id,
+            userId: person.id,
+          });
+          if (!Object.values(data)[0]?.success) throw new Error('Linear reported it unsuccessful');
+        } catch (error) {
+          const before = [
+            ...changed,
+            ...added,
+            ...subscribed.map((name) => `+${name}`),
+            ...unsubscribed.map((name) => `-${name}`),
+          ];
+          throw new Error(
+            `${before.length > 0 ? `These landed: ${before.join(', ')}. ` : ''}${mutation === ISSUE_SUBSCRIBE ? 'Subscribing' : 'Unsubscribing'} ${person.label} failed: ${errorMessage(error)}`,
+            { cause: error },
+          );
+        }
+        done.push(person.label);
+      }
+    }
+
     const linked: { url: string; target_branch: string | null }[] = [];
     for (const url of pullRequests) {
       try {
@@ -1868,10 +1923,13 @@ export class StrictLinear {
       }
     }
     return {
-      identifier: issue.identifier,
+      identifier,
+      ...(identifier !== issue.identifier ? { moved_from: issue.identifier } : {}),
       changed,
       ...(takeOverComment ? { take_over_comment: takeOverComment } : {}),
       ...(added.length > 0 ? { relations_added: added } : {}),
+      ...(subscribed.length > 0 ? { subscribers_added: subscribed } : {}),
+      ...(unsubscribed.length > 0 ? { subscribers_removed: unsubscribed } : {}),
       ...(linked.length > 0
         ? {
             prs_linked: linked,
@@ -1908,6 +1966,8 @@ export class StrictLinear {
       );
     }
 
+    if (target.type === 'duplicate') await this.checkDuplicateRelation(issue, target.name);
+
     let releaseNoteMissing: string | null = null;
     if (releaseNoteGatesState(target)) {
       const pair = issue.team ? await this.releaseNoteLabels(issue.team.id) : null;
@@ -1924,7 +1984,7 @@ export class StrictLinear {
         : null;
     }
 
-    const { unchecked, branchUnchecked } =
+    const { unchecked, branchUnchecked, injuryDrafts } =
       target.type === 'completed'
         ? await this.checkDoneGate(
             issue,
@@ -1932,7 +1992,7 @@ export class StrictLinear {
             viewer,
             states.map((state) => state.name),
           )
-        : { unchecked: [], branchUnchecked: false };
+        : { unchecked: [], branchUnchecked: false, injuryDrafts: [] };
 
     // Canceling ends the work without the Done checks, so it has to say why, where people will read it.
     const why = reason?.trim();
@@ -1957,6 +2017,11 @@ export class StrictLinear {
             unchecked_prs: `Linear's GitHub attachment gave no merge status for ${unchecked.join(', ')}, so whether ${unchecked.length === 1 ? 'it' : 'they'} merged was not checked.`,
           }
         : {}),
+      ...(injuryDrafts.length > 0
+        ? {
+            injury_drafts: `${injuryDrafts.join(', ')} ${injuryDrafts.length === 1 ? 'is a closed DO NOT MERGE PR' : 'are closed DO NOT MERGE PRs'} into ${this.mainBranch}, accepted as a deliberate injury that shows a gate going red. Linear does not give a PR's commits, so whether each commit is on ${this.mainBranch} or names itself the injury was left to the repo's own hook.`,
+          }
+        : {}),
       ...(branchUnchecked
         ? {
             unchecked_branch: `The linked PRs could not be read, so whether this work is on ${this.mainBranch} was not checked.`,
@@ -1977,7 +2042,7 @@ export class StrictLinear {
     stateName: string,
     viewer: Viewer,
     states: string[],
-  ): Promise<{ unchecked: string[]; branchUnchecked: boolean }> {
+  ): Promise<{ unchecked: string[]; branchUnchecked: boolean; injuryDrafts: string[] }> {
     const doneWhen = readSection(issue.description ?? '', 'Done when');
     // On a team that uses ## Checks, a ticket with the section is closed by the project's grader, which
     // reads each check's evidence and writes Linear itself; no caller of this server closes it.
@@ -2020,11 +2085,12 @@ export class StrictLinear {
     }
     const attachments = await this.soft<AttachmentNode>('attachments', ATTACHMENTS_QUERY, issue.id);
     const prs = pullRequests(attachments.nodes);
-    const unchecked = citedPullRequestsMerged(
+    const { unchecked, injuryDrafts } = citedPullRequestsMerged(
       prs,
       issue.identifier,
       stateName,
       issue.description ?? '',
+      this.mainBranch,
     );
     const offMain = mergedOffMain(prs, this.mainBranch, issue.releases?.nodes ?? []);
     if (offMain) {
@@ -2036,7 +2102,21 @@ export class StrictLinear {
       );
     }
     const branchUnchecked = attachments.omitted.length > 0;
-    return { unchecked, branchUnchecked };
+    return { unchecked, branchUnchecked, injuryDrafts };
+  }
+
+  /**
+   * Linear moves a ticket to a duplicate-type state only once it has a duplicate relation, and its
+   * refusal names neither the relation's direction nor the tool that makes one, so this says both
+   * first. When the relations can't be read, Linear's own check decides.
+   */
+  private async checkDuplicateRelation(issue: IssueCore, stateName: string) {
+    const relations = await this.soft<RelationNode>('relations', RELATIONS_QUERY, issue.id);
+    if (relations.omitted.length > 0) return;
+    if (relations.nodes.some((relation) => relation.type === 'duplicate')) return;
+    throw new Error(
+      `Refusing to move ${issue.identifier} to ${stateName}: it has no duplicate relation, and Linear moves a ticket to a duplicate state only once it has one. Post a comment kind closed_by with relation "duplicate" and closed_by naming the original; that sets the relation and records it under Fix. Then set the state.`,
+    );
   }
 
   /** Posts why a ticket moved, as a comment on it. */
@@ -2182,6 +2262,21 @@ export class StrictLinear {
     );
     const team = teams.teams.nodes[0];
     if (!team) throw new Error(`No team with key "${args.team}". list_teams gives the keys.`);
+
+    let watchers: Person[] = [];
+    if (args.subscribers?.length) {
+      try {
+        watchers = await resolveSubscribers(
+          this.gql,
+          args.subscribers,
+          { identifier: `the new ${team.key} ticket`, team },
+          await this.viewer(),
+          true,
+        );
+      } catch (error) {
+        problems.push(errorMessage(error));
+      }
+    }
 
     const description = args.sections?.length
       ? applySectionPatches(
@@ -2351,8 +2446,30 @@ export class StrictLinear {
     } catch (error) {
       yourUnclaimed = { error: `not fetched: ${errorMessage(error)}` };
     }
+    // The ticket exists now, so a failed subscription is reported, never thrown.
+    const subscribed: string[] = [];
+    const subscribeFailed: string[] = [];
+    for (const person of watchers) {
+      try {
+        const data = await this.gql<{ issueSubscribe: { success: boolean } }>(ISSUE_SUBSCRIBE, {
+          id: created.id,
+          userId: person.id,
+        });
+        if (!data.issueSubscribe.success) throw new Error('Linear reported it unsuccessful');
+        subscribed.push(person.label);
+      } catch (error) {
+        subscribeFailed.push(`${person.label} (${errorMessage(error)})`);
+      }
+    }
+
     return {
       ...created,
+      ...(subscribed.length > 0 ? { subscribers: subscribed } : {}),
+      ...(subscribeFailed.length > 0
+        ? {
+            subscribers_failed: `${subscribeFailed.join('; ')}. Retry with set_fields add_subscribers.`,
+          }
+        : {}),
       ...(filedNew ? { filed_new: filedNew } : {}),
       ...(routed ? { routed } : {}),
       ...(routeVerdict?.route === 'unknown' ? { route_unchecked: routeVerdict.error } : {}),
@@ -2402,19 +2519,34 @@ function citedPullRequestsMerged(
   identifier: string,
   stateName: string,
   description: string,
-): string[] {
+  mainBranch: string,
+): { unchecked: string[]; injuryDrafts: string[] } {
   const cited = citedPullRequestNumbers(description);
-  if (cited.length === 0) return [];
+  if (cited.length === 0) return { unchecked: [], injuryDrafts: [] };
   const linked = prs.filter((pr) => cited.includes(pr.number));
-  const unmerged = linked.filter((pr) => pr.draft || NOT_MERGED.includes(pr.status));
+  // Only the attachment's title, status and branch are known here; the repo's hook checks the commits.
+  const injuries = linked.filter(
+    (pr) =>
+      pr.status === 'closed' &&
+      !pr.draft &&
+      pr.targetBranch === mainBranch &&
+      INJURY_DRAFT_TITLE.test(pr.title.trim()),
+  );
+  const unmerged = linked.filter(
+    (pr) => !injuries.includes(pr) && (pr.draft || NOT_MERGED.includes(pr.status)),
+  );
   if (unmerged.length > 0) {
     throw new Error(
       `Refusing to move ${identifier} to ${stateName}: a ticked Done when item cites ${unmerged.map((pr) => `PR #${String(pr.number)}, which is ${pr.draft ? 'a draft' : pr.status}`).join(' and ')}, not merged. Tick it once the PR merges, or cite the one that did.`,
     );
   }
-  return linked
-    .filter((pr) => pr.status !== 'merged' && !unmerged.includes(pr))
-    .map((pr) => `PR #${String(pr.number)}`);
+  const name = (pr: PullRequest) => `PR #${String(pr.number)}`;
+  return {
+    unchecked: linked
+      .filter((pr) => pr.status !== 'merged' && !unmerged.includes(pr) && !injuries.includes(pr))
+      .map(name),
+    injuryDrafts: injuries.map(name),
+  };
 }
 
 /** The ## Release note section's text, or null when there is none or it is written twice. */

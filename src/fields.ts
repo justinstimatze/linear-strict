@@ -1,4 +1,5 @@
 import { type Connection, type Gql, paginate } from './graphql.js';
+import { TEAM_BY_KEY_QUERY } from './queries.js';
 
 /**
  * Ticket fields that are not what the ticket says: who owns it, where it
@@ -29,6 +30,11 @@ export interface FieldChanges {
   blocked_by?: string[] | undefined;
   /** GitHub pull request URLs to link. */
   link_prs?: string[] | undefined;
+  /** People to add as watchers, resolved like assignee. */
+  add_subscribers?: string[] | undefined;
+  remove_subscribers?: string[] | undefined;
+  /** A team key to move the ticket to. */
+  team?: string | undefined;
 }
 
 export interface FieldTarget {
@@ -38,6 +44,7 @@ export interface FieldTarget {
   project: { id: string; name: string } | null;
   assignee: Owner | null;
   delegate: Owner | null;
+  state?: { name: string } | null;
 }
 
 interface Owner {
@@ -79,6 +86,15 @@ export interface ResolvedFields {
   pullRequests: string[];
   /** The agent a delegation was taken from on the owner's behalf, for the audit comment. */
   delegateTakenFrom?: string | undefined;
+  /** People to subscribe and unsubscribe, one issueSubscribe or issueUnsubscribe each after the update. */
+  subscribe: Person[];
+  unsubscribe: Person[];
+}
+
+export interface Person {
+  id: string;
+  /** How the result names them. */
+  label: string;
 }
 
 const GITHUB_PR = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
@@ -104,6 +120,22 @@ const MILESTONES_QUERY = `query StrictMilestones($projectId: ID!, $name: String!
   projectMilestones(first: 10, filter: { project: { id: { eq: $projectId } }, name: { eqIgnoreCase: $name } }) { nodes { id name } }
 }`;
 const ISSUE_REF_QUERY = `query StrictIssueRef($id: String!) { issue(id: $id) { id identifier } }`;
+const USER_ACCESS_QUERY = `query StrictUserAccess($id: String!) {
+  user(id: $id) { id guest teams(first: 100) { nodes { id } } }
+}`;
+const TEAM_STATES_BY_ID_QUERY = `query StrictTeamStatesById($id: String!) {
+  team(id: $id) { states(first: 100) { nodes { id name type } } }
+}`;
+
+/** Fields resolved against the ticket's current team, so they cannot share a call with a team move. */
+const TEAM_SCOPED = [
+  'add_labels',
+  'remove_labels',
+  'cycle',
+  'milestone',
+  'add_subscribers',
+  'remove_subscribers',
+] as const;
 
 /**
  * Turns names into ids and checks every change before anything is written,
@@ -125,6 +157,44 @@ export async function resolveFields(
     if (!title) throw new Error('title is empty');
     input['title'] = title;
     changed.push('title');
+  }
+
+  if (changes.team !== undefined) {
+    const scoped = TEAM_SCOPED.filter((key) => {
+      const value = changes[key];
+      return value !== undefined && !(Array.isArray(value) && value.length === 0);
+    });
+    if (scoped.length > 0) {
+      throw new Error(
+        `Move the team first, then set ${scoped.join(', ')} in a second call: ${scoped.length === 1 ? 'it is' : 'they are'} resolved against the ticket's team, which this call changes.`,
+      );
+    }
+    const wanted = changes.team.trim();
+    const { teams } = await gql<{ teams: { nodes: { id: string; key: string }[] } }>(
+      TEAM_BY_KEY_QUERY,
+      { key: wanted },
+    );
+    const [team] = teams.nodes;
+    if (!team) throw new Error(`No team with key "${wanted}". list_teams gives the keys.`);
+    if (team.id === issue.team?.id)
+      throw new Error(`${issue.identifier} is already on ${team.key}.`);
+    // Workflow states belong to a team, so the ticket keeps its state only where the new team has one of that name.
+    const data = await gql<{
+      team: { states: { nodes: { id: string; name: string; type: string }[] } } | null;
+    }>(TEAM_STATES_BY_ID_QUERY, { id: team.id });
+    const states = data.team?.states.nodes ?? [];
+    const current = issue.state?.name;
+    const match = current
+      ? states.find((state) => state.name.toLowerCase() === current.toLowerCase())
+      : undefined;
+    if (!match) {
+      throw new Error(
+        `${team.key} has no state "${current ?? '(none)'}", so ${issue.identifier} cannot keep its state across the move. Move it with set_status to a state ${team.key} also has, then retry. ${team.key} states: ${states.map((state) => state.name).join(', ')}`,
+      );
+    }
+    input['teamId'] = team.id;
+    input['stateId'] = match.id;
+    changed.push(`team (${team.key}, state ${match.name})`);
   }
 
   if (changes.priority !== undefined) {
@@ -369,6 +439,21 @@ export async function resolveFields(
     }
   }
 
+  const subscribe = await resolveSubscribers(
+    gql,
+    changes.add_subscribers ?? [],
+    issue,
+    viewer,
+    true,
+  );
+  const unsubscribe = await resolveSubscribers(
+    gql,
+    changes.remove_subscribers ?? [],
+    issue,
+    viewer,
+    false,
+  );
+
   const pullRequests = (changes.link_prs ?? []).map((raw) => {
     // A link copied from the PR's files or commits tab still names the PR.
     const url = raw
@@ -383,12 +468,50 @@ export async function resolveFields(
     return url;
   });
 
-  if (changed.length === 0 && relations.length === 0 && pullRequests.length === 0) {
+  if (
+    changed.length === 0 &&
+    relations.length === 0 &&
+    pullRequests.length === 0 &&
+    subscribe.length === 0 &&
+    unsubscribe.length === 0
+  ) {
     throw new Error(
       'Pass at least one field to change. The description changes through set_state, and the workflow state through set_status.',
     );
   }
-  return { input, changed, relations, pullRequests, delegateTakenFrom };
+  return { input, changed, relations, pullRequests, delegateTakenFrom, subscribe, unsubscribe };
+}
+
+/**
+ * Resolves watchers like an assignee, refusing the whole call on an unknown or
+ * ambiguous name. A guest sees only the teams they were added to, so subscribing
+ * one to a ticket on another team would notify nobody; that is refused too.
+ */
+export async function resolveSubscribers(
+  gql: Gql,
+  refs: string[],
+  issue: { identifier: string; team: { id: string; key: string } | null },
+  viewer: Viewer,
+  adding: boolean,
+): Promise<Person[]> {
+  const people: Person[] = [];
+  for (const ref of refs) {
+    const user = await findUser(gql, ref, viewer);
+    if (adding && user.id !== viewer.id && issue.team) {
+      const { user: access } = await gql<{
+        user: { guest: boolean; teams: { nodes: { id: string }[] } } | null;
+      }>(USER_ACCESS_QUERY, { id: user.id });
+      const teamId = issue.team.id;
+      if (access?.guest && !access.teams.nodes.some((team) => team.id === teamId)) {
+        throw new Error(
+          `${nameOf(user)} is a guest and is not on ${issue.team.key}, so they cannot open ${issue.identifier} and a subscription would notify nobody. A workspace admin can add them to ${issue.team.key}; otherwise leave them off.`,
+        );
+      }
+    }
+    if (!people.some((person) => person.id === user.id))
+      people.push({ id: user.id, label: nameOf(user) });
+  }
+  return people;
 }
 
 export async function findUser(
