@@ -79,7 +79,8 @@ export function overlapReader(options: {
     const reply = await call({
       call: 'overlap',
       model,
-      maxTokens: 4000,
+      // Mistral Large reasons before it answers and that counts against this limit; Sonnet doesn't think here, so the headroom costs nothing unless used.
+      maxTokens: 16000,
       system: OVERLAP_SYSTEM + list,
       user: ticket,
       schemaName: 'overlaps',
