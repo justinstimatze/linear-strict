@@ -516,6 +516,26 @@ export function fakeGql(state: FakeState): Gql {
         state.attachments.splice(index, 1);
         return { attachmentDelete: { success: true } };
       }
+      case 'StrictIssueAttachments':
+        return {
+          issue: {
+            attachments: {
+              nodes: state.attachments.map((a, i) => ({ id: `a-${String(i)}`, url: a.url })),
+            },
+          },
+        };
+      case 'StrictSlackLink': {
+        if (variables['issueId'] !== issue.id)
+          throw new Error(`fake Linear has no issue ${String(variables['issueId'])}`);
+        const url = String(variables['url']);
+        state.attachments.push({ title: 'Slack thread', url, sourceType: 'slack', metadata: {} });
+        return {
+          attachmentLinkSlack: {
+            success: true,
+            attachment: { id: `a-${String(state.attachments.length - 1)}`, url },
+          },
+        };
+      }
       case 'StrictPrLink': {
         if (variables['issueId'] !== issue.id)
           throw new Error(`fake Linear has no issue ${String(variables['issueId'])}`);

@@ -80,6 +80,15 @@ export const TEAM_STATES_QUERY = `query StrictTeamStates($id: String!) {
 
 export const ISSUE_ID_QUERY = `query StrictIssueId($id: String!) { issue(id: $id) { id identifier } }`;
 
+export const ISSUE_ATTACHMENTS_QUERY = `query StrictIssueAttachments($id: String!) {
+  issue(id: $id) { attachments(first: 100) { nodes { id url } } }
+}`;
+
+// syncToCommentThread makes Linear post the issue's updates in the thread and its replies as comments.
+export const SLACK_LINK = `mutation StrictSlackLink($issueId: String!, $url: String!) {
+  attachmentLinkSlack(issueId: $issueId, url: $url, syncToCommentThread: true) { success attachment { id url } }
+}`;
+
 // "contributes" links the PR without the magic-word automation "closes" carries, which would
 // move the ticket when the PR merges.
 export const PR_LINK = `mutation StrictPrLink($issueId: String!, $url: String!) {

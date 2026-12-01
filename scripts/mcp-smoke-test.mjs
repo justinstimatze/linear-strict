@@ -13,6 +13,7 @@ const strictToolNames = [
   'check_claim',
   'set_state',
   'comment',
+  'link_slack_thread',
   'set_status',
   'create_issue',
   'list_teams',

@@ -77,6 +77,8 @@ import {
   MARKER_DELETE,
   MARKER_UPSERT,
   PR_LINK,
+  ISSUE_ATTACHMENTS_QUERY,
+  SLACK_LINK,
   RELATION_CREATE,
   RELATIONS_QUERY,
   ISSUE_SUBSCRIBE,
@@ -1653,6 +1655,41 @@ export class StrictLinear {
     return this.postQuestionRow(draft, questionId, mention);
   }
 
+  /**
+   * Links a Slack thread to the ticket with comment sync on, so Linear posts
+   * the ticket's updates in the thread and the thread's replies come back as
+   * comments. Slack adds ?thread_ts=…&cid=… to a message's permalink once it
+   * has a thread, so the link is stored without its query: the same thread
+   * always gives the same link, and a second call finds the first.
+   */
+  async linkSlackThread(id: string, url: string) {
+    const link = slackThreadLink(url);
+    const issue = await this.writable(id);
+    const existing = await this.gql<{
+      issue: { attachments: { nodes: { id: string; url: string }[] } } | null;
+    }>(ISSUE_ATTACHMENTS_QUERY, { id: issue.id });
+    const found = existing.issue?.attachments.nodes.find(
+      (a) => slackThreadLinkOrNull(a.url) === link,
+    );
+    if (found)
+      return {
+        issue: issue.identifier,
+        linked: false,
+        attachment: found,
+        note: 'This thread is already linked to this ticket.',
+      };
+    const data = await this.gql<{
+      attachmentLinkSlack: { success: boolean; attachment: { id: string; url: string } };
+    }>(SLACK_LINK, { issueId: issue.id, url: link });
+    if (!data.attachmentLinkSlack.success)
+      throw new Error('Linear reported attachmentLinkSlack as unsuccessful');
+    return {
+      issue: issue.identifier,
+      linked: true,
+      attachment: data.attachmentLinkSlack.attachment,
+    };
+  }
+
   private async closingIssue(issue: IssueCore, ref: string) {
     const found = await this.gql<{ issue: { id: string; identifier: string } | null }>(
       ISSUE_ID_QUERY,
@@ -2556,4 +2593,26 @@ function releaseNoteBody(description: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** A Slack message permalink with its query and fragment dropped, or null when it isn't one. */
+export function slackThreadLinkOrNull(raw: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' || !/(^|\.)slack\.com$/.test(parsed.hostname)) return null;
+  if (!/^\/archives\/[A-Z0-9]+\/p\d{16}$/.test(parsed.pathname)) return null;
+  return `https://${parsed.hostname}${parsed.pathname}`;
+}
+
+function slackThreadLink(raw: string): string {
+  const link = slackThreadLinkOrNull(raw);
+  if (!link)
+    throw new Error(
+      `Nothing was linked: ${raw} is not a Slack message permalink. Pass the thread's first message as https://<workspace>.slack.com/archives/<channel>/p<16 digits>, from Copy link in Slack or chat.getPermalink.`,
+    );
+  return link;
 }
