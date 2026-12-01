@@ -48,9 +48,36 @@ export type StructuredReply =
 
 export type StructuredCall = (request: StructuredRequest) => Promise<StructuredReply>;
 
+const RETRY_STATUSES = new Set([502, 503, 504, 529]);
+
+/**
+ * Sends the request again, once, after a pause, when the gateway timed out or
+ * the connection failed. A gateway often finishes the work after it has
+ * answered 504, so the identical request returns quickly the second time.
+ * Client errors are never retried.
+ */
+function retryingOnce(post: typeof fetch, pauseMs: number): typeof fetch {
+  return async (...args: Parameters<typeof fetch>) => {
+    let first: Response | undefined;
+    try {
+      first = await post(...args);
+    } catch {
+      // network error: fall through to the retry
+    }
+    if (first && !RETRY_STATUSES.has(first.status)) return first;
+    await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    return post(...args);
+  };
+}
+
 /** Throws on an HTTP error; the caller decides what a failure means. */
-export function structuredCall(route: ModelRoute, post: typeof fetch = fetch): StructuredCall {
-  return route.api === 'openai' ? openaiCall(route, post) : anthropicCall(route, post);
+export function structuredCall(
+  route: ModelRoute,
+  post: typeof fetch = fetch,
+  retryPauseMs = 2000,
+): StructuredCall {
+  const send = retryingOnce(post, retryPauseMs);
+  return route.api === 'openai' ? openaiCall(route, send) : anthropicCall(route, send);
 }
 
 function anthropicCall(route: ModelRoute, post: typeof fetch): StructuredCall {

@@ -202,3 +202,63 @@ describe('modelFor', () => {
     );
   });
 });
+
+describe('retrying a gateway timeout', () => {
+  const route = {
+    api: 'openai',
+    apiKey: 'k',
+    baseUrl: 'https://router.example/v1',
+    source: '',
+  } as const;
+  const sequence = (...replies: (Response | Error)[]) => {
+    let sent = 0;
+    const fake = (() => {
+      const next = replies[sent++];
+      return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+    }) as unknown as typeof fetch;
+    return { fake, count: () => sent };
+  };
+  const ok = () => new Response(JSON.stringify(chat('{"ok":true}')), { status: 200 });
+  const html504 = () => new Response('<html>504</html>', { status: 504 });
+
+  it('a 504 then a 200 returns the answer', async () => {
+    const { fake, count } = sequence(html504(), ok());
+    await expect(structuredCall(route, fake, 0)(REQUEST)).resolves.toEqual({
+      stop: 'done',
+      text: '{"ok":true}',
+    });
+    expect(count()).toBe(2);
+  });
+
+  it('a network error then a 200 returns the answer', async () => {
+    const { fake } = sequence(new TypeError('fetch failed'), ok());
+    await expect(structuredCall(route, fake, 0)(REQUEST)).resolves.toMatchObject({ stop: 'done' });
+  });
+
+  it('two 504s throw after exactly two attempts', async () => {
+    const { fake, count } = sequence(html504(), html504(), ok());
+    await expect(structuredCall(route, fake, 0)(REQUEST)).rejects.toThrow();
+    expect(count()).toBe(2);
+  });
+
+  it('a 400 is not retried', async () => {
+    const { fake, count } = sequence(
+      new Response(JSON.stringify({ error: { message: 'bad schema' } }), { status: 400 }),
+      ok(),
+    );
+    await expect(structuredCall(route, fake, 0)(REQUEST)).rejects.toThrow('400 bad schema');
+    expect(count()).toBe(1);
+  });
+
+  it('the Messages path retries a 529 too', async () => {
+    const reply = { content: [{ type: 'text', text: 'hi' }], stop_reason: 'end_turn' };
+    const { fake, count } = sequence(
+      new Response('{}', { status: 529 }),
+      new Response(JSON.stringify(reply), { status: 200 }),
+    );
+    await expect(
+      structuredCall({ api: 'anthropic', apiKey: 'k', source: '' }, fake, 0)(REQUEST),
+    ).resolves.toEqual({ stop: 'done', text: 'hi' });
+    expect(count()).toBe(2);
+  });
+});
