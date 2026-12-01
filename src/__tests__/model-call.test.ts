@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import { judgeSignOff } from '../judge.js';
 import { modelFor, modelRouteFromEnv, structuredCall } from '../model-call.js';
 import { overlapReader } from '../overlap-model.js';
+import { routeJudge } from '../route.js';
 
 function fakeFetch(reply: unknown, status = 200) {
   const sent: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] =
@@ -109,6 +110,36 @@ describe('an OpenAI-compatible model route', () => {
       { identifier: 'ENG-7', reason: 'both drop logs' },
     ]);
   });
+});
+
+describe('the reply limit on reasoning models', () => {
+  const anthropicReply = (text: string) => ({
+    stop_reason: 'end_turn',
+    content: [{ type: 'text', text }],
+  });
+  const overlapText = '{"overlaps":[]}';
+  const routeText = '{"route":"product","reason":"r"}';
+
+  it.each([
+    ['openai', chat(overlapText), chat(routeText), 'https://r/v1'],
+    ['anthropic', anthropicReply(overlapText), anthropicReply(routeText), undefined],
+  ] as const)(
+    'asks for 16000 tokens from the overlap reader and the router on %s',
+    async (api, overlapBody, routeBody, baseUrl) => {
+      const overlap = fakeFetch(overlapBody);
+      await overlapReader({ api, apiKey: 'k', baseUrl, model: 'm', fetch: overlap.fake })(
+        'list',
+        'ticket',
+      );
+      expect(overlap.sent[0]?.body['max_tokens']).toBe(16000);
+      const route = fakeFetch(routeBody);
+      await routeJudge({ api, apiKey: 'k', baseUrl, model: 'm', fetch: route.fake })({
+        title: 't',
+        description: 'd',
+      } as never);
+      expect(route.sent[0]?.body['max_tokens']).toBe(16000);
+    },
+  );
 });
 
 describe('modelRouteFromEnv', () => {

@@ -98,7 +98,8 @@ export function routeJudge(options: RouteJudgeOptions): RouteJudge {
       const reply = await call({
         call: 'route',
         model,
-        maxTokens: 4000,
+        // Mistral Large reasons before it answers and that counts against this limit; Sonnet doesn't think here, so the headroom costs nothing unless used.
+        maxTokens: 16000,
         system: ROUTE_SYSTEM,
         user: routePrompt(request),
         schemaName: 'route',
