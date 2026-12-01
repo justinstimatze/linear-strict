@@ -8,6 +8,8 @@
  * linked pull request touches, which needs no model at all.
  */
 
+import { type ModelApi, structuredCall } from './model-call.js';
+
 /** Longest noticed_by, so the claim reads as one plain sentence. */
 export const NOTICED_BY_MAX = 300;
 
@@ -73,42 +75,38 @@ export function routePrompt(request: RouteRequest): string {
 }
 
 interface RouteJudgeOptions {
+  api?: ModelApi;
   apiKey: string;
   model?: string;
   fetch?: typeof fetch;
-  baseUrl?: string;
+  baseUrl?: string | undefined;
 }
 
 export function routeJudge(options: RouteJudgeOptions): RouteJudge {
   const model = options.model ?? DEFAULT_ROUTE_MODEL;
-  const post = options.fetch ?? fetch;
-  const url = `${options.baseUrl ?? 'https://api.anthropic.com'}/v1/messages`;
+  const call = structuredCall(
+    {
+      api: options.api ?? 'anthropic',
+      apiKey: options.apiKey,
+      baseUrl: options.baseUrl,
+      source: '',
+    },
+    options.fetch,
+  );
   return async (request) => {
     try {
-      const response = await post(url, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-api-key': options.apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: 4000,
-          output_config: { format: { type: 'json_schema', schema: VERDICT_SCHEMA } },
-          system: [{ type: 'text', text: ROUTE_SYSTEM, cache_control: { type: 'ephemeral' } }],
-          messages: [{ role: 'user', content: routePrompt(request) }],
-        }),
+      const reply = await call({
+        call: 'route',
+        model,
+        maxTokens: 4000,
+        system: ROUTE_SYSTEM,
+        user: routePrompt(request),
+        schemaName: 'route',
+        schema: VERDICT_SCHEMA,
       });
-      const body = (await response.json()) as {
-        content?: { type: string; text?: string }[];
-        stop_reason?: string;
-        error?: { message?: string };
-      };
-      if (!response.ok)
-        throw new Error(`${String(response.status)} ${body.error?.message ?? response.statusText}`);
-      if (body.stop_reason === 'refusal') throw new Error('the model declined to route this');
-      const text = body.content?.find((block) => block.type === 'text')?.text ?? '';
+      if (reply.stop === 'refusal') throw new Error('the model declined to route this');
+      if (reply.stop === 'max_tokens') throw new Error('the reply ran past its length limit');
+      const text = reply.text;
       const input = JSON.parse(text || '{}') as { route?: unknown; reason?: unknown };
       if (
         (input.route !== 'product' && input.route !== 'fleet') ||

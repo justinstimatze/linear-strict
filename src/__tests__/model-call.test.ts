@@ -1,0 +1,173 @@
+import { describe, expect, it } from '@jest/globals';
+import { judgeSignOff } from '../judge.js';
+import { modelFor, modelRouteFromEnv, structuredCall } from '../model-call.js';
+import { overlapReader } from '../overlap-model.js';
+
+function fakeFetch(reply: unknown, status = 200) {
+  const sent: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] =
+    [];
+  const fake = ((url: string, init: RequestInit) => {
+    sent.push({
+      url,
+      headers: init.headers as Record<string, string>,
+      body: JSON.parse(init.body as string) as Record<string, unknown>,
+    });
+    return Promise.resolve(new Response(JSON.stringify(reply), { status }));
+  }) as unknown as typeof fetch;
+  return { fake, sent };
+}
+
+const chat = (content: string, finish = 'stop') => ({
+  choices: [{ finish_reason: finish, message: { content } }],
+  usage: {
+    prompt_tokens: 900,
+    completion_tokens: 40,
+    prompt_tokens_details: { cached_tokens: 800 },
+  },
+});
+
+const REQUEST = {
+  call: 'test',
+  model: 'mistral-large-2512',
+  system: 'You decide.',
+  user: 'The ticket.',
+  schemaName: 'verdict',
+  schema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+  maxTokens: 100,
+};
+
+describe('an OpenAI-compatible model route', () => {
+  it('sends a strict json_schema chat completion to the base URL with a bearer key', async () => {
+    const { fake, sent } = fakeFetch(chat('{"ok":true}'));
+    const call = structuredCall(
+      { api: 'openai', apiKey: 'router-key', baseUrl: 'https://router.example/v1/', source: '' },
+      fake,
+    );
+    await expect(call(REQUEST)).resolves.toEqual({ stop: 'done', text: '{"ok":true}' });
+    expect(sent[0]?.url).toBe('https://router.example/v1/chat/completions');
+    expect(sent[0]?.headers['authorization']).toBe('Bearer router-key');
+    expect(sent[0]?.headers['x-api-key']).toBeUndefined();
+    expect(sent[0]?.body).toMatchObject({
+      model: 'mistral-large-2512',
+      messages: [
+        { role: 'system', content: 'You decide.' },
+        { role: 'user', content: 'The ticket.' },
+      ],
+      response_format: { type: 'json_schema', json_schema: { name: 'verdict', strict: true } },
+    });
+  });
+
+  it('reports a refusal, a cut-off reply and an HTTP error as such', async () => {
+    const route = { api: 'openai' as const, apiKey: 'k', baseUrl: 'https://r/v1', source: '' };
+    const refused = fakeFetch({ choices: [{ finish_reason: 'stop', message: { refusal: 'no' } }] });
+    await expect(structuredCall(route, refused.fake)(REQUEST)).resolves.toEqual({
+      stop: 'refusal',
+    });
+    const cut = fakeFetch(chat('{"ok":', 'length'));
+    await expect(structuredCall(route, cut.fake)(REQUEST)).resolves.toEqual({
+      stop: 'max_tokens',
+    });
+    const down = fakeFetch({ error: { message: 'no credit' } }, 402);
+    await expect(structuredCall(route, down.fake)(REQUEST)).rejects.toThrow('402 no credit');
+  });
+
+  it('runs the sign-off judge on the route', async () => {
+    const { fake, sent } = fakeFetch(chat('{"approve":false,"reason":"Nothing backs it."}'));
+    const judge = judgeSignOff({
+      api: 'openai',
+      apiKey: 'k',
+      baseUrl: 'https://r/v1',
+      model: 'mistral-large-2512',
+      fetch: fake,
+    });
+    await expect(
+      judge({
+        identifier: 'ENG-1',
+        title: 'A ticket',
+        description: 'Text',
+        dropped: ['check A'],
+        added: [],
+        reason: 'r',
+        risk: 'k',
+      }),
+    ).resolves.toMatchObject({ outcome: 'declined', note: 'Nothing backs it.' });
+    expect(sent[0]?.url).toBe('https://r/v1/chat/completions');
+  });
+
+  it('runs the overlap reader on the route', async () => {
+    const { fake } = fakeFetch(
+      chat('{"overlaps":[{"identifier":"ENG-7","reason":"both drop logs"}]}'),
+    );
+    const read = overlapReader({
+      api: 'openai',
+      apiKey: 'k',
+      baseUrl: 'https://r/v1',
+      model: 'm',
+      fetch: fake,
+    });
+    await expect(read('ENG-7 Drop logs', 'New ticket')).resolves.toEqual([
+      { identifier: 'ENG-7', reason: 'both drop logs' },
+    ]);
+  });
+});
+
+describe('modelRouteFromEnv', () => {
+  const noKey = () => null;
+
+  it('reads the OpenAI-compatible route from its three variables', () => {
+    expect(
+      modelRouteFromEnv(
+        {
+          LINEAR_STRICT_MODEL_API: 'openai',
+          LINEAR_STRICT_MODEL_BASE_URL: 'https://router.example/v1',
+          LINEAR_STRICT_MODEL_API_KEY: 'router-key',
+        },
+        noKey,
+      ),
+    ).toEqual({
+      api: 'openai',
+      apiKey: 'router-key',
+      baseUrl: 'https://router.example/v1',
+      source: 'LINEAR_STRICT_MODEL_API_KEY',
+    });
+  });
+
+  it('refuses an OpenAI route missing its base URL or key, and an unknown API', () => {
+    expect(() => modelRouteFromEnv({ LINEAR_STRICT_MODEL_API: 'openai' }, noKey)).toThrow(
+      /LINEAR_STRICT_MODEL_BASE_URL/,
+    );
+    expect(() =>
+      modelRouteFromEnv(
+        { LINEAR_STRICT_MODEL_API: 'openai', LINEAR_STRICT_MODEL_BASE_URL: 'https://r/v1' },
+        noKey,
+      ),
+    ).toThrow(/LINEAR_STRICT_MODEL_API_KEY/);
+    expect(() => modelRouteFromEnv({ LINEAR_STRICT_MODEL_API: 'gemini' }, noKey)).toThrow(
+      /anthropic or openai/,
+    );
+  });
+
+  it('stays on Anthropic with the judge key by default, and is null without one', () => {
+    expect(modelRouteFromEnv({}, noKey)).toBeNull();
+    expect(modelRouteFromEnv({}, () => ({ key: 'sk-ant-x', source: 'ANTHROPIC_API_KEY' }))).toEqual(
+      { api: 'anthropic', apiKey: 'sk-ant-x', baseUrl: undefined, source: 'ANTHROPIC_API_KEY' },
+    );
+  });
+});
+
+describe('modelFor', () => {
+  const openai = { api: 'openai' as const, apiKey: 'k', source: '' };
+  const anthropic = { api: 'anthropic' as const, apiKey: 'k', source: '' };
+
+  it('takes the role variable, then LINEAR_STRICT_MODEL, then the Claude default on Anthropic only', () => {
+    const env = { LINEAR_STRICT_MODEL: 'mistral-large-2512', LINEAR_STRICT_JUDGE_MODEL: 'judge-m' };
+    expect(modelFor(openai, env, 'LINEAR_STRICT_JUDGE_MODEL', 'claude-x')).toBe('judge-m');
+    expect(modelFor(openai, env, 'LINEAR_STRICT_ROUTE_MODEL', 'claude-x')).toBe(
+      'mistral-large-2512',
+    );
+    expect(modelFor(anthropic, {}, 'LINEAR_STRICT_ROUTE_MODEL', 'claude-x')).toBe('claude-x');
+    expect(() => modelFor(openai, {}, 'LINEAR_STRICT_ROUTE_MODEL', 'claude-x')).toThrow(
+      /LINEAR_STRICT_MODEL/,
+    );
+  });
+});

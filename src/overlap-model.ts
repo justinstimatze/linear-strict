@@ -14,7 +14,7 @@
  */
 import { type Gql, paginate } from './graphql.js';
 import { PAGE_INFO } from './queries.js';
-import { type ApiUsage, logUsage } from './usage-log.js';
+import { type ModelApi, structuredCall } from './model-call.js';
 
 export const OVERLAP_MODEL = 'claude-sonnet-5-5';
 /** At most this many tickets a model names are put to the filer. */
@@ -59,47 +59,36 @@ const REASON_MAX = 240;
 export type OverlapReader = (list: string, ticket: string) => Promise<Named[]>;
 
 export function overlapReader(options: {
+  api?: ModelApi;
   apiKey: string;
   model?: string;
   fetch?: typeof fetch;
-  baseUrl?: string;
+  baseUrl?: string | undefined;
 }): OverlapReader {
   const model = options.model ?? OVERLAP_MODEL;
-  const post = options.fetch ?? fetch;
-  const url = `${options.baseUrl ?? 'https://api.anthropic.com'}/v1/messages`;
+  const call = structuredCall(
+    {
+      api: options.api ?? 'anthropic',
+      apiKey: options.apiKey,
+      baseUrl: options.baseUrl,
+      source: '',
+    },
+    options.fetch,
+  );
   return async (list, ticket) => {
-    const response = await post(url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': options.apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: 4000,
-        output_config: { format: { type: 'json_schema', schema: NAMED_SCHEMA } },
-        system: [
-          {
-            type: 'text',
-            text: OVERLAP_SYSTEM + list,
-            cache_control: { type: 'ephemeral', ttl: '1h' },
-          },
-        ],
-        messages: [{ role: 'user', content: ticket }],
-      }),
+    const reply = await call({
+      call: 'overlap',
+      model,
+      maxTokens: 4000,
+      system: OVERLAP_SYSTEM + list,
+      user: ticket,
+      schemaName: 'overlaps',
+      cacheTtl: '1h',
+      schema: NAMED_SCHEMA,
     });
-    const body = (await response.json()) as {
-      content?: { type: string; text?: string }[];
-      stop_reason?: string;
-      usage?: ApiUsage;
-      error?: { message?: string };
-    };
-    if (!response.ok)
-      throw new Error(`${String(response.status)} ${body.error?.message ?? response.statusText}`);
-    logUsage('overlap', model, body.usage);
-    if (body.stop_reason === 'max_tokens') throw new Error('the reply ran past its length limit');
-    const text = body.content?.find((block) => block.type === 'text')?.text ?? '';
+    if (reply.stop === 'refusal') throw new Error('the model declined to read the list');
+    if (reply.stop === 'max_tokens') throw new Error('the reply ran past its length limit');
+    const text = reply.text;
     const parsed = JSON.parse(text || '{}') as { overlaps?: unknown };
     if (!Array.isArray(parsed.overlaps)) throw new Error('the reply named no tickets');
     return parsed.overlaps.flatMap((entry: unknown) => {
