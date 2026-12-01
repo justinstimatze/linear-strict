@@ -1,5 +1,5 @@
 import type { SignOffAnswer, SignOffRequest } from './strict-linear.js';
-import { type ApiUsage, logUsage } from './usage-log.js';
+import { type ModelApi, structuredCall } from './model-call.js';
 
 export const DEFAULT_JUDGE_MODEL = 'claude-opus-5-5';
 
@@ -59,10 +59,11 @@ export function judgePrompt(request: SignOffRequest): string {
 }
 
 interface JudgeOptions {
+  api?: ModelApi;
   apiKey: string;
   model?: string;
   fetch?: typeof fetch;
-  baseUrl?: string;
+  baseUrl?: string | undefined;
 }
 
 /**
@@ -72,42 +73,32 @@ interface JudgeOptions {
  */
 export function judgeSignOff(options: JudgeOptions) {
   const model = options.model ?? DEFAULT_JUDGE_MODEL;
-  const post = options.fetch ?? fetch;
-  const url = `${options.baseUrl ?? 'https://api.anthropic.com'}/v1/messages`;
+  const call = structuredCall(
+    {
+      api: options.api ?? 'anthropic',
+      apiKey: options.apiKey,
+      baseUrl: options.baseUrl,
+      source: '',
+    },
+    options.fetch,
+  );
   return async (request: SignOffRequest): Promise<SignOffAnswer> => {
     const judged = { signer: 'judge' as const, model };
     try {
-      const response = await post(url, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-api-key': options.apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model,
-          // Thinking stays on for Opus 5.5 and counts against max_tokens.
-          max_tokens: 16000,
-          output_config: {
-            effort: 'medium',
-            format: { type: 'json_schema', schema: VERDICT_SCHEMA },
-          },
-          system: [{ type: 'text', text: JUDGE_SYSTEM, cache_control: { type: 'ephemeral' } }],
-          messages: [{ role: 'user', content: judgePrompt(request) }],
-        }),
+      const reply = await call({
+        call: 'judge',
+        model,
+        // Thinking stays on for Opus 5.5 and counts against max_tokens.
+        maxTokens: 16000,
+        effort: 'medium',
+        system: JUDGE_SYSTEM,
+        user: judgePrompt(request),
+        schemaName: 'verdict',
+        schema: VERDICT_SCHEMA,
       });
-      const body = (await response.json()) as {
-        content?: { type: string; text?: string }[];
-        stop_reason?: string;
-        usage?: ApiUsage;
-        error?: { message?: string };
-      };
-      if (!response.ok)
-        throw new Error(`${String(response.status)} ${body.error?.message ?? response.statusText}`);
-      logUsage('judge', model, body.usage);
-      if (body.stop_reason === 'refusal')
-        throw new Error('the model declined to judge this request');
-      const text = body.content?.find((block) => block.type === 'text')?.text ?? '';
+      if (reply.stop === 'refusal') throw new Error('the model declined to judge this request');
+      if (reply.stop === 'max_tokens') throw new Error('the reply ran past its length limit');
+      const text = reply.text;
       const input = JSON.parse(text || '{}') as { approve?: unknown; reason?: unknown };
       if (typeof input.approve !== 'boolean' || typeof input.reason !== 'string')
         throw new Error('the reply carried no verdict');

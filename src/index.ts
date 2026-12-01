@@ -16,10 +16,10 @@ import path from 'node:path';
 import { askPost, askPre } from './hook.js';
 import { runInstallCli, signOffHookHealth } from './install.js';
 import { DEFAULT_JUDGE_MODEL, judgeSignOff } from './judge.js';
-import { resolveJudgeKey } from './judge-key.js';
+import { modelFor, modelRouteFromEnv } from './model-call.js';
 import { DEFAULT_ROUTE_MODEL, routeJudge, teamRoutingFromEnv, type RouteJudge } from './route.js';
 import { checksRulesFromEnv } from './checks.js';
-import { type OverlapReader, overlapReader } from './overlap-model.js';
+import { OVERLAP_MODEL, type OverlapReader, overlapReader } from './overlap-model.js';
 import { type Elicitor, elicitSignOff, previewSignOff } from './sign-off.js';
 import { defaultStateDir, fileSignOffStore } from './sign-off-store.js';
 import { guardInstance } from './single-instance.js';
@@ -44,13 +44,17 @@ async function main(): Promise<void> {
   // each time the primary token refreshes.
   const principalConfig = getPrincipalConfig();
   const principalGql = principalConfig ? linearGql({ token: principalConfig.token }) : undefined;
-  // The overlap check reads every open title with a model when a judge key is configured.
-  // A key that can't be read leaves it on Linear's searches rather than stopping the server.
+  // The overlap check reads every open title with a model when a model route is configured.
+  // A route that can't be read leaves it on Linear's searches rather than stopping the server.
   let readOverlap: OverlapReader | undefined;
   if (process.env['LINEAR_STRICT_OVERLAP'] !== 'search') {
     try {
-      const found = resolveJudgeKey();
-      if (found) readOverlap = overlapReader({ apiKey: found.key });
+      const route = modelRouteFromEnv(process.env);
+      if (route)
+        readOverlap = overlapReader({
+          ...route,
+          model: modelFor(route, process.env, 'LINEAR_STRICT_OVERLAP_MODEL', OVERLAP_MODEL),
+        });
     } catch (error) {
       process.stderr.write(
         `linear-strict: create_issue's overlap check uses Linear's searches: ${error instanceof Error ? error.message : String(error)}\n`,
@@ -61,11 +65,11 @@ async function main(): Promise<void> {
   // LINEAR_STRICT_PRODUCT_TEAMS are set; the judge key, when present, reads each claim.
   let routeReader: RouteJudge | undefined;
   try {
-    const found = resolveJudgeKey();
-    if (found)
+    const route = modelRouteFromEnv(process.env);
+    if (route && teamRoutingFromEnv(process.env))
       routeReader = routeJudge({
-        apiKey: found.key,
-        model: process.env['LINEAR_STRICT_ROUTE_MODEL'] || DEFAULT_ROUTE_MODEL,
+        ...route,
+        model: modelFor(route, process.env, 'LINEAR_STRICT_ROUTE_MODEL', DEFAULT_ROUTE_MODEL),
       });
   } catch (error) {
     process.stderr.write(
@@ -171,15 +175,15 @@ function serverIdentity(): string[] {
 function chooseSignOff(getServer: () => Elicitor | undefined) {
   const mode = process.env['LINEAR_STRICT_SIGN_OFF'] || 'person';
   if (mode === 'judge') {
-    const found = resolveJudgeKey();
-    if (!found) {
+    const route = modelRouteFromEnv(process.env);
+    if (!route) {
       throw new Error(
-        `LINEAR_STRICT_SIGN_OFF=judge needs an Anthropic API key: run \`linear-strict auth judge-key set\`, or set ANTHROPIC_API_KEY in the server's environment.`,
+        `LINEAR_STRICT_SIGN_OFF=judge needs a model: an Anthropic key (run \`linear-strict auth judge-key set\`, or set ANTHROPIC_API_KEY), or LINEAR_STRICT_MODEL_API=openai with its base URL and key.`,
       );
     }
     return judgeSignOff({
-      apiKey: found.key,
-      model: process.env['LINEAR_STRICT_JUDGE_MODEL'] || DEFAULT_JUDGE_MODEL,
+      ...route,
+      model: modelFor(route, process.env, 'LINEAR_STRICT_JUDGE_MODEL', DEFAULT_JUDGE_MODEL),
     });
   }
   if (mode !== 'person')
