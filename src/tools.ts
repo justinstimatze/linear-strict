@@ -639,6 +639,24 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
     annotations: OVERWRITES,
   },
   {
+    name: 'find_overlaps',
+    description:
+      "The open tickets on a team that already cover the same work as some text, each with why, before anything is filed: the same check create_issue runs, so call it first and show the person what already exists. The first line of text is read as the title. A model's answer is kept for an hour, and create_issue reuses it rather than reading again when the ticket it files reads the same (title, a blank line, then the description, ignoring case and spacing). method says where the answer came from (model, cache or search); fallback is set when Linear's searches stood in for the model, and says why.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        team: { type: 'string', description: 'Team key, e.g. ENG' },
+        text: {
+          type: 'string',
+          description: 'What the new work is: a title line, then any detail',
+        },
+      },
+      required: ['team', 'text'],
+    },
+    output_schema: ANY_OBJECT,
+    annotations: READ,
+  },
+  {
     name: 'create_issue',
     description:
       "Create a ticket. Before filing, ask whether the work is part of a ticket that already exists: widening that ticket, or filing under it with parent, keeps one change in one place. A new ticket needs a home, parent or project_id, and ends up in a project: a sub-ticket goes in its parent's, and a parent with no project is refused until it has one. A team with no open projects is exempt. Without a parent, the server finds the team's open tickets closest to this one and refuses until you've placed the work: under one of them (parent), into one of them (widen it and file nothing), or apart from all of them (new_because and distinct_from). The result lists what you filed on this team that no agent has taken up; filing a ticket is not doing the work, so see each into a queue. Its description is built from named sections (Observed, Cause, Fix, Done when), checked the same way set_state checks them. Include a Done when section if the ticket will be closed through set_status. Where the workspace has the release-note label pair, release_note is required, except on the agents' own team, where it defaults to none.",
@@ -967,6 +985,7 @@ export function strictToolHandlers(
       strict.setStatus(req(args, 'issue'), req(args, 'state'), opt(args, 'reason')),
     ),
     set_fields: withArgs((args) => strict.setFields(req(args, 'issue'), fieldChanges(args))),
+    find_overlaps: withArgs((args) => strict.findOverlaps(req(args, 'team'), req(args, 'text'))),
     create_issue: withArgs((args) =>
       strict.createIssue({
         team: req(args, 'team'),

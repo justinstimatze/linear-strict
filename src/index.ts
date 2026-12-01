@@ -19,6 +19,7 @@ import { DEFAULT_JUDGE_MODEL, judgeSignOff } from './judge.js';
 import { modelFor, modelRouteFromEnv } from './model-call.js';
 import { DEFAULT_ROUTE_MODEL, routeJudge, teamRoutingFromEnv, type RouteJudge } from './route.js';
 import { checksRulesFromEnv } from './checks.js';
+import { fileOverlapCache } from './overlap-cache.js';
 import { OVERLAP_MODEL, type OverlapReader, overlapReader } from './overlap-model.js';
 import { type Elicitor, elicitSignOff, previewSignOff } from './sign-off.js';
 import { defaultStateDir, fileSignOffStore } from './sign-off-store.js';
@@ -61,6 +62,8 @@ async function main(): Promise<void> {
       );
     }
   }
+  // find_overlaps' answers, shared with create_issue across this machine's server processes for an hour.
+  const overlapCache = fileOverlapCache();
   // Agents' own work goes on its own team when LINEAR_STRICT_FLEET_TEAM and
   // LINEAR_STRICT_PRODUCT_TEAMS are set; the judge key, when present, reads each claim.
   let routeReader: RouteJudge | undefined;
@@ -99,6 +102,7 @@ async function main(): Promise<void> {
           releaseNoteGate: releaseNoteGateFromEnv(process.env),
           signOff,
           overlapReader: readOverlap,
+          overlapCache,
           teamRouting,
           checks,
           principal:
