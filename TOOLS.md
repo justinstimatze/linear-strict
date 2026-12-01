@@ -244,6 +244,19 @@ The result also has `your_unclaimed`: the tickets this identity filed on the tea
 | `distinct_from` | with `new_because` | Each close ticket's identifier |
 | `subscribers` | | People to add as watchers, resolved like `set_fields` `add_subscribers` before anything is filed; the result lists who was subscribed |
 
+### `find_overlaps`
+
+The open tickets on a team that already cover the same work as some text, each with `why`, before anything is filed. It runs the check `create_issue` runs without a parent: the model reading every open title (`LINEAR_STRICT_OVERLAP_MODEL`, the hourly frozen list), or Linear's searches when no model is configured or the call fails. The first line of `text` is read as the title and the rest as the description.
+
+A model's answer is kept for an hour in the state dir (`overlaps.json`), keyed by the team and a hash of the text with case and whitespace folded. `create_issue` reuses it, instead of a second model call, when the ticket it files reads the same: its title, a blank line, then the description its sections build. Answers from the searches are not kept, so a filing after a failed model call tries the model again.
+
+The result has `team`, `overlaps` (identifier, title, state, url, `why` when a model named it), `method` (`model`, `cache` or `search`), and `fallback`, set only when the searches stood in for the model, saying why.
+
+| Argument | Required | |
+|---|---|---|
+| `team` | yes | Team key |
+| `text` | yes | A title line, then any detail |
+
 ### `whoami`
 
 The Linear user or app the token belongs to: `id`, `name`, `displayName`, and `app` (true for an agent identity). Claims, `assignee_is_me` and `delegate_is_me` all mean this identity. Takes no arguments.

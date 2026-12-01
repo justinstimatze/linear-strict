@@ -16,6 +16,7 @@ const strictToolNames = [
   'link_slack_thread',
   'set_status',
   'create_issue',
+  'find_overlaps',
   'list_teams',
   'list_cycles',
   'list_projects',
