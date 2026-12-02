@@ -254,7 +254,9 @@ The result has `team`, `check_id`, `overlaps` (identifier, title, state, url; at
 | Argument | Required | |
 |---|---|---|
 | `team` | yes | Team key |
-| `text` | yes | A title line, then any detail |
+| `title` | or `text` | The new ticket's title, as `create_issue` will get it |
+| `sections` | no | With `title`: the sections `create_issue` will get; the description is built by the same code, so the `check_id` holds for exactly that filing |
+| `text` | or `title` | Free text instead: a title line, then any detail |
 
 ### `whoami`
 

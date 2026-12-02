@@ -78,6 +78,33 @@ describe('create_issue with overlap_check', () => {
     expect(state.created).toEqual([]);
   });
 
+  it('builds the description from title and sections exactly as create_issue does', async () => {
+    const { state, strict } = setup();
+    const sections = [
+      {
+        section: 'Observed',
+        mode: 'replace' as const,
+        body: '- 2026-09-24 · Slack thread · the backups keep chats',
+      },
+      {
+        section: 'Done when',
+        mode: 'replace' as const,
+        body: '- [ ] backups expire chats after 30 days',
+      },
+    ];
+    const { check_id } = await strict.findOverlaps('ENG', {
+      title: 'Backups keep chats',
+      sections,
+    });
+    const searched = state.calls
+      .filter((c) => c.operation === 'StrictOverlap')
+      .map((c) => c.variables['query']);
+    expect(searched[1]).toContain('## Observed');
+    state.closeTickets = [later, ...close];
+    const result = await strict.createIssue({ ...filing, sections, overlap_check: check_id });
+    expect(result).toMatchObject({ identifier: 'ENG-101' });
+  });
+
   it('keeps checks in a file, so a restart or token refresh within the hour keeps them', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'ovl-'));
     try {
