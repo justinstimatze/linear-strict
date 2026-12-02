@@ -14,6 +14,7 @@ const strictToolNames = [
   'set_state',
   'comment',
   'link_slack_thread',
+  'attach_file',
   'set_status',
   'create_issue',
   'find_overlaps',
@@ -54,11 +55,22 @@ async function main() {
     await client.connect(transport);
 
     const serverVersion = client.getServerVersion();
-    assert.equal(serverVersion?.name, 'linear-strict', 'Server must identify itself as "linear-strict".');
+    assert.equal(
+      serverVersion?.name,
+      'linear-strict',
+      'Server must identify itself as "linear-strict".',
+    );
     const instructions = client.getInstructions() ?? '';
-    assert.match(instructions, /omitted[\s\S]*set_state/, 'Server must return its instructions from initialize.');
+    assert.match(
+      instructions,
+      /omitted[\s\S]*set_state/,
+      'Server must return its instructions from initialize.',
+    );
     // Claude Code truncates server instructions past 2,048 characters.
-    assert.ok(instructions.length < 2048, `Instructions are ${instructions.length} characters; the client cap is 2,048.`);
+    assert.ok(
+      instructions.length < 2048,
+      `Instructions are ${instructions.length} characters; the client cap is 2,048.`,
+    );
     assert.match(
       serverVersion?.version ?? '',
       /^\d+\.\d+\.\d+/,
@@ -72,7 +84,11 @@ async function main() {
 
     const { tools } = await client.listTools();
     const actualToolNames = tools.map((tool) => tool.name).sort();
-    assert.deepEqual(actualToolNames, [...strictToolNames].sort(), 'The server must advertise exactly the strict tools.');
+    assert.deepEqual(
+      actualToolNames,
+      [...strictToolNames].sort(),
+      'The server must advertise exactly the strict tools.',
+    );
     assert.equal(
       new Set(actualToolNames).size,
       actualToolNames.length,
@@ -86,10 +102,21 @@ async function main() {
       'get_issue must raise the client result-size limit so a whole ticket stays in context.',
     );
     for (const name of ['set_state', 'set_status', 'claim', 'comment']) {
-      assert.equal(byName.get(name)?.annotations?.destructiveHint, true, `${name} can overwrite, so destructiveHint must be true.`);
+      assert.equal(
+        byName.get(name)?.annotations?.destructiveHint,
+        true,
+        `${name} can overwrite, so destructiveHint must be true.`,
+      );
     }
-    assert.equal(byName.get('create_issue')?.annotations?.destructiveHint, false, 'create_issue only adds.');
-    assert.ok(byName.get('get_issue')?.outputSchema?.properties?.omitted, 'get_issue must describe its result fields.');
+    assert.equal(
+      byName.get('create_issue')?.annotations?.destructiveHint,
+      false,
+      'create_issue only adds.',
+    );
+    assert.ok(
+      byName.get('get_issue')?.outputSchema?.properties?.omitted,
+      'get_issue must describe its result fields.',
+    );
 
     for (const tool of tools) {
       assert.equal(
@@ -136,11 +163,30 @@ async function main() {
       'Every tool talks only to the configured Linear workspace, so none may advertise openWorldHint.',
     );
 
-    const rejectedArguments = await client.callTool({ name: 'whoami', arguments: { unexpectedArgument: true } });
-    assert.equal(rejectedArguments.isError, true, 'Unknown arguments must come back as an in-band error result.');
-    assert.equal(rejectedArguments.content[0].type, 'text', 'Error results must be text content items.');
-    assert.ok(rejectedArguments.content[0].text.includes('Unknown argument(s) for whoami: unexpectedArgument'));
-    assert.equal(rejectedArguments.structuredContent, undefined, 'Error results carry no structuredContent.');
+    const rejectedArguments = await client.callTool({
+      name: 'whoami',
+      arguments: { unexpectedArgument: true },
+    });
+    assert.equal(
+      rejectedArguments.isError,
+      true,
+      'Unknown arguments must come back as an in-band error result.',
+    );
+    assert.equal(
+      rejectedArguments.content[0].type,
+      'text',
+      'Error results must be text content items.',
+    );
+    assert.ok(
+      rejectedArguments.content[0].text.includes(
+        'Unknown argument(s) for whoami: unexpectedArgument',
+      ),
+    );
+    assert.equal(
+      rejectedArguments.structuredContent,
+      undefined,
+      'Error results carry no structuredContent.',
+    );
 
     const unknownToolResult = await client.callTool({
       name: 'linear_toolThatDoesNotExist',

@@ -82,6 +82,9 @@ import {
   MARKER_UPSERT,
   PR_LINK,
   ISSUE_ATTACHMENTS_QUERY,
+  ISSUE_FILES_QUERY,
+  FILE_UPLOAD,
+  ATTACH_FILE,
   SLACK_LINK,
   RELATION_CREATE,
   RELATIONS_QUERY,
@@ -174,6 +177,7 @@ import {
 } from './release-note.js';
 import { noticedByArg, routeRefusal, type RouteVerdict, type TeamRouting } from './route.js';
 import { checkTeamScope, type TeamScope } from './team-scope.js';
+import { type AttachDirs, type PutFile, putFileWithFetch, readAttachableImage } from './attach.js';
 
 /**
  * PR statuses in Linear's GitHub attachment metadata that mean not merged.
@@ -261,6 +265,10 @@ export interface StrictLinearOptions {
   teamRouting?: TeamRouting | undefined;
   /** LINEAR_STRICT_TEAMS: the only teams this server reads, writes, lists and files on (team-scope.ts). */
   teams?: TeamScope | undefined;
+  /** LINEAR_STRICT_ATTACH_DIRS: the only directories attach_file reads from (attach.ts). Off when absent. */
+  attachDirs?: AttachDirs | undefined;
+  /** How attach_file PUTs the bytes to Linear's signed upload URL. Defaults to fetch. */
+  putFile?: PutFile | undefined;
   /**
    * The label pair that says whether a ticket belongs in the release notes. It takes effect on a
    * team only where the yes and none labels exist; null turns it off. Defaults to release-note,
@@ -360,6 +368,8 @@ export class StrictLinear {
   >();
   private readonly teamRouting: TeamRouting | undefined;
   private readonly teams: TeamScope | undefined;
+  private readonly attachDirs: AttachDirs | undefined;
+  private readonly putFile: PutFile;
   private readonly checks: ChecksRules | undefined;
   private readonly releaseNotePair: ReleaseNoteLabels | null;
   private readonly releaseNoteGate: ReleaseNoteGate;
@@ -382,6 +392,8 @@ export class StrictLinear {
     this.principal = options.principal;
     this.teamRouting = options.teamRouting;
     this.teams = options.teams?.map((key) => key.trim().toUpperCase());
+    this.attachDirs = options.attachDirs;
+    this.putFile = options.putFile ?? putFileWithFetch;
     this.checks = options.checks;
     this.releaseNoteGate = options.releaseNoteGate ?? 'warn';
     this.releaseNotePair =
@@ -1697,6 +1709,89 @@ export class StrictLinear {
       linked: true,
       synced: sync,
       attachment: data.attachmentLinkSlack.attachment,
+    };
+  }
+
+  /**
+   * Uploads an image from one of the attach directories and attaches it to the ticket. The
+   * attachment's metadata carries the image's sha256, so attaching the same bytes again finds the
+   * first attachment instead of adding a second. Returns markdown that embeds the image, for a
+   * caller that also wants it inline in a comment or the description.
+   */
+  async attachFile(id: string, path: string, title?: string) {
+    const image = await readAttachableImage(path, this.attachDirs);
+    const issue = await this.writable(id);
+    const name = title?.trim() || image.filename;
+    const existing = await this.gql<{
+      issue: {
+        attachments: {
+          nodes: { id: string; url: string; title: string; metadata: Record<string, unknown> }[];
+        };
+      } | null;
+    }>(ISSUE_FILES_QUERY, { id: issue.id });
+    const found = existing.issue?.attachments.nodes.find(
+      (a) => a.metadata['sha256'] === image.sha256,
+    );
+    if (found)
+      return {
+        issue: issue.identifier,
+        attached: false,
+        attachment: { id: found.id, url: found.url, title: found.title },
+        markdown: `![${found.title}](${found.url})`,
+        note: 'This image is already attached to this ticket.',
+      };
+    const upload = await this.gql<{
+      fileUpload: {
+        success: boolean;
+        uploadFile: {
+          uploadUrl: string;
+          assetUrl: string;
+          headers: { key: string; value: string }[];
+        } | null;
+      };
+    }>(FILE_UPLOAD, {
+      contentType: image.contentType,
+      filename: image.filename,
+      size: image.bytes.length,
+    });
+    const target = upload.fileUpload.uploadFile;
+    if (!upload.fileUpload.success || !target)
+      throw new Error('Linear reported fileUpload as unsuccessful. Nothing was attached.');
+    await this.putFile(
+      target.uploadUrl,
+      {
+        'Content-Type': image.contentType,
+        'Cache-Control': 'public, max-age=31536000',
+        ...Object.fromEntries(target.headers.map((h) => [h.key, h.value])),
+      },
+      image.bytes,
+    );
+    const created = await this.gql<{
+      attachmentCreate: {
+        success: boolean;
+        attachment: { id: string; url: string; title: string };
+      };
+    }>(ATTACH_FILE, {
+      input: {
+        issueId: issue.id,
+        url: target.assetUrl,
+        title: name,
+        metadata: {
+          sha256: image.sha256,
+          contentType: image.contentType,
+          size: image.bytes.length,
+        },
+      },
+    });
+    if (!created.attachmentCreate.success)
+      throw new Error(
+        `Linear reported attachmentCreate as unsuccessful. The image was uploaded to ${target.assetUrl} but is not on ${issue.identifier}.`,
+      );
+    return {
+      issue: issue.identifier,
+      attached: true,
+      attachment: created.attachmentCreate.attachment,
+      markdown: `![${name}](${target.assetUrl})`,
     };
   }
 

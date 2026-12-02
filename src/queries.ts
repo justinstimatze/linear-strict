@@ -84,6 +84,22 @@ export const ISSUE_ATTACHMENTS_QUERY = `query StrictIssueAttachments($id: String
   issue(id: $id) { attachments(first: 100) { nodes { id url } } }
 }`;
 
+// attach_file: the ticket's attachments with their metadata, to find the same image attached before.
+export const ISSUE_FILES_QUERY = `query StrictIssueFiles($id: String!) {
+  issue(id: $id) { attachments(first: 100) { nodes { id url title metadata } } }
+}`;
+
+// A signed URL to PUT the bytes to, and the asset URL they will be served from.
+export const FILE_UPLOAD = `mutation StrictFileUpload($contentType: String!, $filename: String!, $size: Int!) {
+  fileUpload(contentType: $contentType, filename: $filename, size: $size) {
+    success uploadFile { uploadUrl assetUrl headers { key value } }
+  }
+}`;
+
+export const ATTACH_FILE = `mutation StrictAttachFile($input: AttachmentCreateInput!) {
+  attachmentCreate(input: $input) { success attachment { id url title } }
+}`;
+
 // syncToCommentThread (off unless the caller asks) makes Linear post the issue's updates in the thread and its replies as comments.
 // A Slack thread syncs with one issue only; a second ticket from the same thread gets the link with sync off.
 export const SLACK_LINK = `mutation StrictSlackLink($issueId: String!, $url: String!, $sync: Boolean!) {
