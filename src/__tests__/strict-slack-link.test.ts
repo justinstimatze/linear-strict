@@ -18,20 +18,20 @@ const PLAIN = 'https://team.slack.com/archives/C0CN154UMTM/p1764537849123456';
 const THREADED = `${PLAIN}?thread_ts=1764537849.123456&cid=C0CN154UMTM`;
 
 describe('link_slack_thread', () => {
-  it('links the thread with comment sync, stored without the query Slack adds once a thread exists', async () => {
+  it('links the thread without comment sync by default, stored without the query Slack adds once a thread exists', async () => {
     const { state, strict } = setup();
     const result = await strict.linkSlackThread('ENG-1', THREADED);
     expect(result).toMatchObject({ issue: 'ENG-1', linked: true, attachment: { url: PLAIN } });
     const call = state.calls.find((c) => c.operation === 'StrictSlackLink');
-    expect(call?.variables).toEqual({ issueId: state.issue.id, url: PLAIN, sync: true });
+    expect(call?.variables).toEqual({ issueId: state.issue.id, url: PLAIN, sync: false });
   });
 
-  it('links a second ticket from the same thread with sync off, since a thread syncs with one ticket', async () => {
+  it('turns comment sync on only when asked', async () => {
     const { state, strict } = setup();
-    const result = await strict.linkSlackThread('ENG-1', THREADED, false);
-    expect(result).toMatchObject({ linked: true, synced: false });
+    const result = await strict.linkSlackThread('ENG-1', THREADED, true);
+    expect(result).toMatchObject({ linked: true, synced: true });
     const call = state.calls.find((c) => c.operation === 'StrictSlackLink');
-    expect(call?.variables).toEqual({ issueId: state.issue.id, url: PLAIN, sync: false });
+    expect(call?.variables).toEqual({ issueId: state.issue.id, url: PLAIN, sync: true });
   });
 
   it('finds the existing link on a second call for the same thread, in either form', async () => {

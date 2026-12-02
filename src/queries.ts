@@ -84,7 +84,7 @@ export const ISSUE_ATTACHMENTS_QUERY = `query StrictIssueAttachments($id: String
   issue(id: $id) { attachments(first: 100) { nodes { id url } } }
 }`;
 
-// syncToCommentThread makes Linear post the issue's updates in the thread and its replies as comments.
+// syncToCommentThread (off unless the caller asks) makes Linear post the issue's updates in the thread and its replies as comments.
 // A Slack thread syncs with one issue only; a second ticket from the same thread gets the link with sync off.
 export const SLACK_LINK = `mutation StrictSlackLink($issueId: String!, $url: String!, $sync: Boolean!) {
   attachmentLinkSlack(issueId: $issueId, url: $url, syncToCommentThread: $sync) { success attachment { id url } }
