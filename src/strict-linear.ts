@@ -168,6 +168,7 @@ import {
   resolveReleaseNoteLabels,
 } from './release-note.js';
 import { noticedByArg, routeRefusal, type RouteVerdict, type TeamRouting } from './route.js';
+import { checkTeamScope, type TeamScope } from './team-scope.js';
 
 /**
  * PR statuses in Linear's GitHub attachment metadata that mean not merged.
@@ -249,6 +250,8 @@ export interface StrictLinearOptions {
    * absent.
    */
   teamRouting?: TeamRouting | undefined;
+  /** LINEAR_STRICT_TEAMS: the only teams this server reads, writes, lists and files on (team-scope.ts). */
+  teams?: TeamScope | undefined;
   /**
    * The label pair that says whether a ticket belongs in the release notes. It takes effect on a
    * team only where the yes and none labels exist; null turns it off. Defaults to release-note,
@@ -346,6 +349,7 @@ export class StrictLinear {
     { actorKind: string; createdAt: string; read: boolean }
   >();
   private readonly teamRouting: TeamRouting | undefined;
+  private readonly teams: TeamScope | undefined;
   private readonly checks: ChecksRules | undefined;
   private readonly releaseNotePair: ReleaseNoteLabels | null;
   private readonly releaseNoteGate: ReleaseNoteGate;
@@ -366,6 +370,7 @@ export class StrictLinear {
     this.workspace = new StrictWorkspace(this.gql, this.now);
     this.principal = options.principal;
     this.teamRouting = options.teamRouting;
+    this.teams = options.teams?.map((key) => key.trim().toUpperCase());
     this.checks = options.checks;
     this.releaseNoteGate = options.releaseNoteGate ?? 'warn';
     this.releaseNotePair =
@@ -515,6 +520,8 @@ export class StrictLinear {
       throw new Error(
         `Issue ${id} not found. Search for it with list_issues (query: words from its title).`,
       );
+    // Every read and write of one ticket comes through here, so this is where the team scope holds.
+    checkTeamScope(this.teams, data.issue.team?.key, `Issue ${id}`);
     return data.issue;
   }
 
@@ -1052,8 +1059,9 @@ export class StrictLinear {
   async listIssues(args: ListIssuesArgs) {
     if (args.cycle !== undefined && !args.team)
       throw new Error('cycle needs team: each team numbers its own cycles');
+    if (args.team) checkTeamScope(this.teams, args.team, `Team ${args.team}`);
 
-    const filter = listFilter(args);
+    const filter = listFilter(args, this.teams);
 
     const fetchPage = async (after: string | null): Promise<Connection<ListNode>> => {
       if (args.query) {
@@ -1821,6 +1829,8 @@ export class StrictLinear {
    * and relations follow it.
    */
   async setFields(id: string, changes: FieldChanges) {
+    if (changes.team !== undefined)
+      checkTeamScope(this.teams, changes.team, `Team ${changes.team}`);
     const issue = await this.writable(id);
     const viewer = await this.viewer();
     if (changes.release_note !== undefined) {
@@ -2168,6 +2178,7 @@ export class StrictLinear {
   async findOverlaps(teamKey: string, text: string) {
     const body = text.trim();
     if (!body) throw new Error('text is empty');
+    checkTeamScope(this.teams, teamKey, `Team ${teamKey}`);
     const teams = await this.gql<{ teams: { nodes: { id: string; key: string }[] } }>(
       TEAM_BY_KEY_QUERY,
       { key: teamKey },
@@ -2259,6 +2270,7 @@ export class StrictLinear {
    */
   async createIssue(args: CreateIssueArgs) {
     if (!args.title.trim()) throw new Error('title is empty');
+    checkTeamScope(this.teams, args.team, `Team ${args.team}`);
     // Every refusal below is collected and reported in one error, so a filing that is missing three
     // things takes one retry, not three. Only an unknown team stops the checks early.
     const problems: string[] = [];
