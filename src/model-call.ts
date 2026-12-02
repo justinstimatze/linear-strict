@@ -1,7 +1,6 @@
 /**
- * The one seam every model call goes through: the sign-off judge, the team
- * router and the overlap reader. Each asks for a JSON object of a fixed
- * shape, so the shape is enforced by the API rather than asked for in prose.
+ * The one seam every model call goes through: the sign-off judge and the
+ * team router. Each asks for a JSON object of a fixed shape, so the shape is enforced by the API rather than asked for in prose.
  *
  * `anthropic` is the Messages API, with the system block
  * marked for the prompt cache. `openai` is any OpenAI-compatible

@@ -19,8 +19,6 @@ import { DEFAULT_JUDGE_MODEL, judgeSignOff } from './judge.js';
 import { modelFor, modelRouteFromEnv } from './model-call.js';
 import { DEFAULT_ROUTE_MODEL, routeJudge, teamRoutingFromEnv, type RouteJudge } from './route.js';
 import { checksRulesFromEnv } from './checks.js';
-import { fileOverlapCache } from './overlap-cache.js';
-import { OVERLAP_MODEL, type OverlapReader, overlapReader } from './overlap-model.js';
 import { type Elicitor, elicitSignOff, previewSignOff } from './sign-off.js';
 import { defaultStateDir, fileSignOffStore } from './sign-off-store.js';
 import { guardInstance } from './single-instance.js';
@@ -45,25 +43,6 @@ async function main(): Promise<void> {
   // each time the primary token refreshes.
   const principalConfig = getPrincipalConfig();
   const principalGql = principalConfig ? linearGql({ token: principalConfig.token }) : undefined;
-  // The overlap check reads every open title with a model when a model route is configured.
-  // A route that can't be read leaves it on Linear's searches rather than stopping the server.
-  let readOverlap: OverlapReader | undefined;
-  if (process.env['LINEAR_STRICT_OVERLAP'] !== 'search') {
-    try {
-      const route = modelRouteFromEnv(process.env);
-      if (route)
-        readOverlap = overlapReader({
-          ...route,
-          model: modelFor(route, process.env, 'LINEAR_STRICT_OVERLAP_MODEL', OVERLAP_MODEL),
-        });
-    } catch (error) {
-      process.stderr.write(
-        `linear-strict: create_issue's overlap check uses Linear's searches: ${error instanceof Error ? error.message : String(error)}\n`,
-      );
-    }
-  }
-  // find_overlaps' answers, shared with create_issue across this machine's server processes for an hour.
-  const overlapCache = fileOverlapCache();
   // Agents' own work goes on its own team when LINEAR_STRICT_FLEET_TEAM and
   // LINEAR_STRICT_PRODUCT_TEAMS are set; the judge key, when present, reads each claim.
   let routeReader: RouteJudge | undefined;
@@ -101,8 +80,6 @@ async function main(): Promise<void> {
           releaseNoteLabels: releaseNoteLabelsFromEnv(process.env),
           releaseNoteGate: releaseNoteGateFromEnv(process.env),
           signOff,
-          overlapReader: readOverlap,
-          overlapCache,
           teamRouting,
           checks,
           principal:
