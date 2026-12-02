@@ -512,7 +512,7 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
   {
     name: 'link_slack_thread',
     description:
-      "Link a Slack thread to the ticket, with Linear's comment sync on: Linear posts the ticket's updates in the thread, and replies in the thread come back as comments. Pass the permalink of the thread's first message; its query string is dropped, so calling again for the same thread finds the existing link instead of adding a second. Linear's Slack app must be in the channel for sync to post there.",
+      "Link a Slack thread to the ticket, as a plain link: Linear's comment sync (its updates posted in the thread, the thread's replies as comments, and its 'comments are synced' message) is off unless sync is true. Pass the permalink of the thread's first message; its query string is dropped, so calling again for the same thread finds the existing link instead of adding a second. With sync, Linear's Slack app must be in the channel to post there.",
     input_schema: {
       type: 'object',
       properties: {
@@ -524,7 +524,7 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
         sync: {
           type: 'boolean',
           description:
-            'Default true. A Slack thread syncs with one ticket only: pass false to link a second ticket from the same thread as a plain link, with no comment sync.',
+            'Default false. true turns on Linear comment sync; a Slack thread syncs with one ticket only.',
         },
       },
       required: ['issue', 'url'],
@@ -981,7 +981,7 @@ export function strictToolHandlers(
       }),
     ),
     link_slack_thread: withArgs((args) =>
-      strict.linkSlackThread(req(args, 'issue'), req(args, 'url'), args['sync'] !== false),
+      strict.linkSlackThread(req(args, 'issue'), req(args, 'url'), args['sync'] === true),
     ),
     comment: withArgs((args) => {
       const patch = patches(args, 'patch');

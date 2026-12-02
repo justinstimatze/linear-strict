@@ -1664,13 +1664,14 @@ export class StrictLinear {
   }
 
   /**
-   * Links a Slack thread to the ticket with comment sync on, so Linear posts
-   * the ticket's updates in the thread and the thread's replies come back as
-   * comments. Slack adds ?thread_ts=…&cid=… to a message's permalink once it
+   * Links a Slack thread to the ticket. Comment sync (Linear posting the
+   * ticket's updates in the thread, and the thread's replies coming back as
+   * comments) is off unless asked for: its "comments are synced" message is
+   * noise to the person who reported. Slack adds ?thread_ts=…&cid=… to a message's permalink once it
    * has a thread, so the link is stored without its query: the same thread
    * always gives the same link, and a second call finds the first.
    */
-  async linkSlackThread(id: string, url: string, sync = true) {
+  async linkSlackThread(id: string, url: string, sync = false) {
     const link = slackThreadLink(url);
     const issue = await this.writable(id);
     const existing = await this.gql<{
