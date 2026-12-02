@@ -57,8 +57,6 @@ import {
   overlapCandidates,
   overlapRefusal,
 } from './overlap.js';
-import { MODEL_NAMED_MAX, type OverlapReader, TeamTitles, overlapPrompt } from './overlap-model.js';
-import { type OverlapCache, memoryOverlapCache, overlapCacheKey } from './overlap-cache.js';
 import { MARKER_URL, type StoredMarker, markerAttachmentInput } from './marker.js';
 import {
   ATTACHMENTS_QUERY,
@@ -246,17 +244,6 @@ export interface StrictLinearOptions {
    */
   principal?: { gql: Gql; userId: string } | undefined;
   /**
-   * A model that reads every open ticket's title and names the ones a new
-   * ticket overlaps. Without it, create_issue finds them with Linear's
-   * searches, which miss more.
-   */
-  overlapReader?: OverlapReader | undefined;
-  /**
-   * Where find_overlaps keeps its answers for an hour, for create_issue to
-   * reuse. Defaults to one held in the process.
-   */
-  overlapCache?: OverlapCache | undefined;
-  /**
    * Keeps an agent's own work off the product teams: an agent filing onto
    * one has to say what a person using the product will notice. Off when
    * absent.
@@ -358,11 +345,8 @@ export class StrictLinear {
     string,
     { actorKind: string; createdAt: string; read: boolean }
   >();
-  private readonly overlapReader: OverlapReader | undefined;
-  private readonly overlapCache: OverlapCache;
   private readonly teamRouting: TeamRouting | undefined;
   private readonly checks: ChecksRules | undefined;
-  private readonly titles: TeamTitles;
   private readonly releaseNotePair: ReleaseNoteLabels | null;
   private readonly releaseNoteGate: ReleaseNoteGate;
   /** Each team's release-note label ids, read at most once every ten minutes. */
@@ -381,11 +365,8 @@ export class StrictLinear {
     this.signOff = options.signOff;
     this.workspace = new StrictWorkspace(this.gql, this.now);
     this.principal = options.principal;
-    this.overlapReader = options.overlapReader;
-    this.overlapCache = options.overlapCache ?? memoryOverlapCache();
     this.teamRouting = options.teamRouting;
     this.checks = options.checks;
-    this.titles = new TeamTitles(this.gql);
     this.releaseNoteGate = options.releaseNoteGate ?? 'warn';
     this.releaseNotePair =
       options.releaseNoteLabels === undefined
@@ -2180,55 +2161,9 @@ export class StrictLinear {
   }
 
   /**
-   * The open tickets closest to a new one: named by the model reading every
-   * open title when there is one, else (or when that call fails) found by
-   * Linear's searches. An answer find_overlaps gave for the same text within
-   * the hour is reused instead of a second model call.
-   */
-  private async closeOpenTickets(
-    team: string,
-    title: string,
-    description: string | undefined,
-  ): Promise<{ candidates: Candidate[]; note?: string; method: 'cache' | 'model' | 'search' }> {
-    const key = overlapCacheKey(team, `${title}\n\n${description ?? ''}`);
-    const cached = this.overlapReader ? this.overlapCache.get(key, this.now().getTime()) : null;
-    if (cached) return { candidates: cached, method: 'cache' };
-    let note: string | undefined;
-    if (this.overlapReader) {
-      try {
-        const { open, list, changes } = await overlapPrompt(
-          this.titles,
-          team,
-          this.now().getTime(),
-        );
-        const byId = new Map(open.map((t) => [t.identifier.toUpperCase(), t]));
-        const ticket = `THE NEW TICKET\nTitle: ${title}\n\n${description ?? '(no description)'}`;
-        const named = await this.overlapReader(list, changes ? `${changes}\n\n${ticket}` : ticket);
-        const seen = new Set<string>();
-        const found: Candidate[] = [];
-        for (const { identifier, reason } of named) {
-          const id = identifier.trim().toUpperCase();
-          const ticket = byId.get(id);
-          if (!ticket || seen.has(id)) continue;
-          seen.add(id);
-          found.push({ ...ticket, ...(reason ? { why: reason } : {}) });
-        }
-        return { candidates: found.slice(0, MODEL_NAMED_MAX), method: 'model' };
-      } catch (error) {
-        // The searches below still give the filer something to account for.
-        note = `the model reading the open tickets failed (${errorMessage(error)}), so Linear's searches found these instead`;
-      }
-    }
-    const candidates = await overlapCandidates(this.gql, team, title, description);
-    return note ? { candidates, note, method: 'search' } : { candidates, method: 'search' };
-  }
-
-  /**
-   * The open tickets on a team close to a piece of text, with why, before
-   * anything is filed: the same check create_issue runs. The first line of
-   * the text is read as the title. A model answer is kept for an hour, and
-   * create_issue reuses it when the ticket it files reads the same (title,
-   * a blank line, then the description).
+   * The open tickets on a team close to a piece of text, before anything is
+   * filed: the same search create_issue runs. The first line of the text is
+   * read as the title and the rest as the description.
    */
   async findOverlaps(teamKey: string, text: string) {
     const body = text.trim();
@@ -2241,18 +2176,12 @@ export class StrictLinear {
     if (!team) throw new Error(`No team with key "${teamKey}". list_teams gives the keys.`);
     const [first = '', ...rest] = body.split('\n');
     const description = rest.join('\n').trim();
-    const { candidates, note, method } = await this.closeOpenTickets(
+    const { candidates, fallback } = await overlapCandidates(
+      this.gql,
       team.key,
       first.trim(),
       description || undefined,
     );
-    if (method === 'model')
-      this.overlapCache.put(overlapCacheKey(team.key, body), candidates, this.now().getTime());
-    const fallback =
-      method === 'search'
-        ? (note ??
-          "no model reads the open tickets on this server, so Linear's searches found these")
-        : undefined;
     return {
       team: team.key,
       overlaps: candidates.map((c) => ({
@@ -2260,9 +2189,8 @@ export class StrictLinear {
         title: c.title,
         state: c.state,
         url: c.url,
-        ...(c.why ? { why: c.why } : {}),
       })),
-      method,
+      method: 'search' as const,
       ...(fallback ? { fallback } : {}),
     };
   }
@@ -2462,7 +2390,8 @@ export class StrictLinear {
     let overlap: OverlapRefusal | undefined;
     if (!parentId) {
       try {
-        ({ candidates, note: overlapNote } = await this.closeOpenTickets(
+        ({ candidates, fallback: overlapNote } = await overlapCandidates(
+          this.gql,
           team.key,
           args.title.trim(),
           description,

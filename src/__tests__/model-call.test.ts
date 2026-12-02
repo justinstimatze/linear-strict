@@ -1,7 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import { judgeSignOff } from '../judge.js';
 import { modelFor, modelRouteFromEnv, structuredCall } from '../model-call.js';
-import { overlapReader } from '../overlap-model.js';
 import { routeJudge } from '../route.js';
 
 function fakeFetch(reply: unknown, status = 200) {
@@ -94,22 +93,6 @@ describe('an OpenAI-compatible model route', () => {
     ).resolves.toMatchObject({ outcome: 'declined', note: 'Nothing backs it.' });
     expect(sent[0]?.url).toBe('https://r/v1/chat/completions');
   });
-
-  it('runs the overlap reader on the route', async () => {
-    const { fake } = fakeFetch(
-      chat('{"overlaps":[{"identifier":"ENG-7","reason":"both drop logs"}]}'),
-    );
-    const read = overlapReader({
-      api: 'openai',
-      apiKey: 'k',
-      baseUrl: 'https://r/v1',
-      model: 'm',
-      fetch: fake,
-    });
-    await expect(read('ENG-7 Drop logs', 'New ticket')).resolves.toEqual([
-      { identifier: 'ENG-7', reason: 'both drop logs' },
-    ]);
-  });
 });
 
 describe('the reply limit on reasoning models', () => {
@@ -117,29 +100,19 @@ describe('the reply limit on reasoning models', () => {
     stop_reason: 'end_turn',
     content: [{ type: 'text', text }],
   });
-  const overlapText = '{"overlaps":[]}';
   const routeText = '{"route":"product","reason":"r"}';
 
   it.each([
-    ['openai', chat(overlapText), chat(routeText), 'https://r/v1'],
-    ['anthropic', anthropicReply(overlapText), anthropicReply(routeText), undefined],
-  ] as const)(
-    'asks for 16000 tokens from the overlap reader and the router on %s',
-    async (api, overlapBody, routeBody, baseUrl) => {
-      const overlap = fakeFetch(overlapBody);
-      await overlapReader({ api, apiKey: 'k', baseUrl, model: 'm', fetch: overlap.fake })(
-        'list',
-        'ticket',
-      );
-      expect(overlap.sent[0]?.body['max_tokens']).toBe(16000);
-      const route = fakeFetch(routeBody);
-      await routeJudge({ api, apiKey: 'k', baseUrl, model: 'm', fetch: route.fake })({
-        title: 't',
-        description: 'd',
-      } as never);
-      expect(route.sent[0]?.body['max_tokens']).toBe(16000);
-    },
-  );
+    ['openai', chat(routeText), 'https://r/v1'],
+    ['anthropic', anthropicReply(routeText), undefined],
+  ] as const)('asks for 16000 tokens from the router on %s', async (api, routeBody, baseUrl) => {
+    const route = fakeFetch(routeBody);
+    await routeJudge({ api, apiKey: 'k', baseUrl, model: 'm', fetch: route.fake })({
+      title: 't',
+      description: 'd',
+    } as never);
+    expect(route.sent[0]?.body['max_tokens']).toBe(16000);
+  });
 });
 
 describe('modelRouteFromEnv', () => {

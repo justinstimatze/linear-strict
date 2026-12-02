@@ -1,26 +1,33 @@
 /**
- * The searches create_issue falls back on when no model reads the open
- * titles (overlap-model.ts): which open tickets on the team already cover
- * the same ground. Two of Linear's searches find them, filtered to the
- * team's open tickets: semanticSearch (vector search with reranking) on the
- * title and description, and searchIssues on the title, which catches the
- * shared nouns (a vendor, a file) vector search ranks low. On 88 pairs of
- * tickets agents had linked as related, each found the earlier ticket about
- * a third of the time, and the two together 40%. Neither returns a score, so
- * there is no threshold to tune here: the filer is shown the closest few and
- * has to decide, per ticket, whether the new work belongs under it, widens
- * it, or is separate.
+ * The duplicate check before filing: which open tickets on the team already
+ * cover the same ground, found by Linear's own semanticSearch (vector search
+ * with reranking), filtered to the team's open tickets. It is asked twice at
+ * once, with the title alone and with the title and the description, and the
+ * two rankings are merged by reciprocal rank fusion: a long query buries the
+ * title's meaning, and the title alone misses what only the description says.
+ * searchIssues on the title stands in only when semanticSearch fails.
+ *
+ * On 49 pairs of tickets agents had linked as related, replayed against the
+ * tickets open when each was filed (about a thousand) with the earlier
+ * ticket's identifier blanked out of the new one's text, the merged top 15
+ * held the earlier ticket for 33, as many as a reasoning model reading every
+ * open title named, in about a second instead of 50. The title and
+ * description alone held it for 17, the title alone for 31. A model judging
+ * the top 20 named it for 27 at best, and added two to four seconds. So no
+ * model reads the candidates: the filer, an agent that already reads the
+ * request, sees all fifteen and decides. Neither search returns a score, so
+ * there is no threshold to tune.
  */
 import type { Gql } from './graphql.js';
 
-/** How many of the closest open tickets by meaning a filer has to account for. */
-export const OVERLAP_SHOWN = 5;
-/** And how many more by keyword, past those. */
-export const KEYWORD_EXTRA = 3;
+/** How many of the closest open tickets a filer has to account for. */
+export const OVERLAP_SHOWN = 15;
 /** Longest new_because, so the reason reads as one plain sentence. */
 export const NEW_BECAUSE_MAX = 300;
-/** The query is the title plus the start of the description: Linear refuses a semanticSearch query over 1,024 characters. */
+/** Linear refuses a semanticSearch query over 1,024 characters. */
 const QUERY_CHARS = 1000;
+/** Reciprocal rank fusion's damping constant, the usual 60. */
+const RRF_K = 60;
 
 const CLOSED = ['completed', 'canceled', 'duplicate'];
 
@@ -41,8 +48,6 @@ export interface Candidate {
   title: string;
   state: string | null;
   url: string;
-  /** The work a model says the two share; absent for a ticket a search found. */
-  why?: string;
 }
 
 interface FoundIssue {
@@ -52,7 +57,6 @@ interface FoundIssue {
   state: { name: string } | null;
 }
 
-// A search names no shared work, so its tickets carry no why; a stock line would only be noise.
 const candidate = (issue: FoundIssue): Candidate => ({
   identifier: issue.identifier,
   title: issue.title,
@@ -60,52 +64,65 @@ const candidate = (issue: FoundIssue): Candidate => ({
   url: issue.url,
 });
 
+/** Merges rankings, most relevant first: each list adds 1 / (k + rank) to a ticket's score. */
+function fuse(rankings: FoundIssue[][]): FoundIssue[] {
+  const scored = new Map<string, { issue: FoundIssue; score: number }>();
+  for (const ranking of rankings)
+    ranking.forEach((issue, index) => {
+      const entry = scored.get(issue.identifier) ?? { issue, score: 0 };
+      entry.score += 1 / (RRF_K + index + 1);
+      scored.set(issue.identifier, entry);
+    });
+  // A stable sort keeps the first ranking's order on ties.
+  return [...scored.values()].sort((a, b) => b.score - a.score).map((e) => e.issue);
+}
+
 /**
- * The open tickets on the team closest to the new one: the closest by
- * meaning, most relevant first, then any more by keyword. One search
- * failing leaves the other's; both failing throws.
+ * The open tickets on the team closest to the new one, most relevant first,
+ * at most OVERLAP_SHOWN. One semanticSearch failing leaves the other's
+ * ranking; both failing falls back to searchIssues, and `fallback` says so;
+ * all of them failing throws.
  */
 export async function overlapCandidates(
   gql: Gql,
   team: string,
   title: string,
   description: string | undefined,
-): Promise<Candidate[]> {
-  const query = `${title}\n\n${description ?? ''}`.slice(0, QUERY_CHARS);
-  const [semantic, keyword] = await Promise.allSettled([
+): Promise<{ candidates: Candidate[]; fallback?: string }> {
+  const semantic = (query: string) =>
     gql<{ semanticSearch: { results: { issue: FoundIssue | null }[] } }>(OVERLAP_QUERY, {
-      query,
+      query: query.slice(0, QUERY_CHARS),
       team,
       max: OVERLAP_SHOWN,
-    }),
-    gql<{ searchIssues: { nodes: FoundIssue[] } }>(OVERLAP_KEYWORD_QUERY, {
+    }).then((data) => data.semanticSearch.results.flatMap(({ issue }) => (issue ? [issue] : [])));
+  const queries = [title];
+  if (description?.trim()) queries.push(`${title}\n\n${description}`);
+  const settled = await Promise.allSettled(queries.map(semantic));
+  const rankings = settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : []));
+  if (rankings.length > 0)
+    return { candidates: fuse(rankings).slice(0, OVERLAP_SHOWN).map(candidate) };
+  const failed = settled.find((s) => s.status === 'rejected');
+  const reason = failed?.status === 'rejected' ? errorText(failed.reason) : 'no answer';
+  try {
+    const data = await gql<{ searchIssues: { nodes: FoundIssue[] } }>(OVERLAP_KEYWORD_QUERY, {
       term: title,
       team,
-      first: OVERLAP_SHOWN + KEYWORD_EXTRA,
-    }),
-  ]);
-  if (semantic.status === 'rejected' && keyword.status === 'rejected') throw semantic.reason;
-  const found: Candidate[] =
-    semantic.status === 'fulfilled'
-      ? semantic.value.semanticSearch.results.flatMap(({ issue }) =>
-          issue ? [candidate(issue)] : [],
-        )
-      : [];
-  if (keyword.status === 'fulfilled') {
-    const extra = keyword.value.searchIssues.nodes
-      .filter((issue) => !found.some((c) => c.identifier === issue.identifier))
-      .slice(0, KEYWORD_EXTRA);
-    found.push(...extra.map(candidate));
+      first: OVERLAP_SHOWN,
+    });
+    return {
+      candidates: data.searchIssues.nodes.slice(0, OVERLAP_SHOWN).map(candidate),
+      fallback: `Linear's semanticSearch failed (${reason}), so keyword search on the title found these`,
+    };
+  } catch {
+    throw failed?.status === 'rejected' ? failed.reason : new Error('the searches failed');
   }
-  return found;
 }
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function listed(candidates: Candidate[]) {
   return candidates
-    .map(
-      (c) =>
-        `- ${c.identifier} [${c.state ?? 'no state'}] ${c.title}${c.why ? `\n  why: ${c.why}` : ''}`,
-    )
+    .map((c) => `- ${c.identifier} [${c.state ?? 'no state'}] ${c.title}`)
     .join('\n');
 }
 

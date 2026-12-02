@@ -641,7 +641,7 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
   {
     name: 'find_overlaps',
     description:
-      "The open tickets on a team that already cover the same work as some text, each with why, before anything is filed: the same check create_issue runs, so call it first and show the person what already exists. The first line of text is read as the title. A model's answer is kept for an hour, and create_issue reuses it rather than reading again when the ticket it files reads the same (title, a blank line, then the description, ignoring case and spacing). method says where the answer came from (model, cache or search); fallback is set when Linear's searches stood in for the model, and says why.",
+      "The open tickets on a team closest to some text, before anything is filed: the same search create_issue runs, so call it first and show the person any that already cover the request. The first line of text is read as the title. Linear's semanticSearch ranks them, so most are related only by wording: judge each yourself. method is always search; fallback is set when keyword search stood in for a failing semanticSearch, and says why.",
     input_schema: {
       type: 'object',
       properties: {

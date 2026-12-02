@@ -105,18 +105,11 @@ export interface FakeState {
   closeTickets: { identifier: string; title: string; state: string }[] | 'fail';
   /** What searchIssues returns for any term; 'fail' makes it throw. */
   keywordTickets: { identifier: string; title: string; state: string }[] | 'fail';
-  /** The team's tickets as the title list reads them; stateType 'completed' and the like are closed. */
-  teamTickets: {
-    identifier: string;
-    title: string;
-    state: string;
-    stateType: string;
-    updatedAt: string;
-    /** When it was filed; updatedAt when absent. */
-    createdAt?: string;
-    /** When it was completed or canceled, for a closed one. */
-    closedAt?: string;
-  }[];
+  /** What semanticSearch returns for one exact query, in place of closeTickets; 'fail' makes that query throw. */
+  closeTicketsByQuery?: Record<
+    string,
+    { identifier: string; title: string; state: string }[] | 'fail'
+  >;
   /** The viewer's own filings still waiting with no delegate, as Linear would return them. */
   unclaimed: { identifier: string; title: string; createdAt: string; state: string }[];
   /** Every issueCreate input, in order. */
@@ -191,7 +184,6 @@ export function fakeState(overrides: Partial<FakeState> = {}): FakeState {
     snapshots: [],
     closeTickets: [],
     keywordTickets: [],
-    teamTickets: [],
     unclaimed: [],
     created: [],
     clock: 0,
@@ -732,10 +724,12 @@ export function fakeGql(state: FakeState): Gql {
           },
         };
       case 'StrictOverlap': {
-        if (state.closeTickets === 'fail') throw new Error('Rate limit exceeded');
+        const tickets =
+          state.closeTicketsByQuery?.[variables['query'] as string] ?? state.closeTickets;
+        if (tickets === 'fail') throw new Error('Rate limit exceeded');
         return {
           semanticSearch: {
-            results: state.closeTickets.slice(0, Number(variables['max'])).map((t) => ({
+            results: tickets.slice(0, Number(variables['max'])).map((t) => ({
               issue: {
                 identifier: t.identifier,
                 title: t.title,
@@ -757,39 +751,6 @@ export function fakeGql(state: FakeState): Gql {
               state: { name: t.state },
             })),
           },
-        };
-      }
-      case 'StrictTeamTitles':
-      case 'StrictTeamTitlesSince': {
-        const since = typeof variables['since'] === 'string' ? variables['since'] : '';
-        const closed = ['completed', 'canceled', 'duplicate'];
-        const wanted = state.teamTickets.filter((t) =>
-          operation === 'StrictTeamTitles' ? !closed.includes(t.stateType) : t.updatedAt > since,
-        );
-        return {
-          issues: page(
-            [...wanted].reverse().map((t) => ({
-              identifier: t.identifier,
-              title: t.title,
-              url: `https://linear.app/x/issue/${t.identifier}`,
-              createdAt: t.createdAt ?? t.updatedAt,
-              updatedAt: t.updatedAt,
-              state: { name: t.state, type: t.stateType },
-            })),
-            variables,
-          ),
-        };
-      }
-      case 'StrictTeamTitlesClosedSince': {
-        const at = variables['at'] as string;
-        const wanted = state.teamTickets.filter(
-          (t) => (t.createdAt ?? t.updatedAt) < at && t.closedAt !== undefined && t.closedAt >= at,
-        );
-        return {
-          issues: page(
-            wanted.map((t) => ({ identifier: t.identifier, title: t.title })),
-            variables,
-          ),
         };
       }
       case 'StrictIssueCreate': {
