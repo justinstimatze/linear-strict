@@ -7,6 +7,7 @@ import { runAuthCli } from './auth/cli.js';
 import { createRefreshingProvider } from './auth/refreshing-provider.js';
 import { resolveLinearAuth } from './auth/resolve.js';
 import { fileClaimStore } from './claims.js';
+import { fileOverlapCheckStore } from './overlap.js';
 import { getPrincipalConfig, logError } from './config.js';
 import { STRICT_INSTRUCTIONS } from './instructions.js';
 import { linearGql } from './linear.js';
@@ -37,6 +38,8 @@ async function main(): Promise<void> {
 
   const connection: { server?: Elicitor } = {};
   const claims = fileClaimStore();
+  // find_overlaps results, kept outside the per-token StrictLinear so a token refresh keeps them.
+  const overlapChecks = fileOverlapCheckStore();
   const signOff = chooseSignOff(() => connection.server);
   // Static, unlike the server's own auth: LINEAR_PRINCIPAL_TOKEN isn't
   // refreshed or store-backed, so its Gql is built once and reused across
@@ -72,6 +75,7 @@ async function main(): Promise<void> {
         new StrictLinear({
           gql: linearGql({ token: config.token, kind: config.type }),
           claims,
+          overlapChecks,
           mainBranch: process.env['LINEAR_STRICT_MAIN_BRANCH'] || 'main',
           productionEnv: process.env['LINEAR_STRICT_PRODUCTION_ENV'] || 'production',
           handsOffLabels: (process.env['LINEAR_STRICT_HANDS_OFF_LABELS'] || 'no-agents')

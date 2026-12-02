@@ -26,8 +26,10 @@ describe('find_overlaps', () => {
       'eng',
       'Logs keep chats\n\nThe drain never expires them.',
     );
-    expect(result).toEqual({
+    expect(result.check_id).toMatch(/^ovl_/);
+    expect({ ...result, check_id: undefined }).toEqual({
       team: 'ENG',
+      check_id: undefined,
       overlaps: [
         {
           identifier: 'ENG-7',

@@ -55,6 +55,11 @@ import {
   newBecauseArg,
   OverlapRefusal,
   overlapCandidates,
+  checkedCandidates,
+  memoryOverlapCheckStore,
+  newCheckId,
+  type OverlapCheckStore,
+  overlapTextHash,
   overlapRefusal,
 } from './overlap.js';
 import { MARKER_URL, type StoredMarker, markerAttachmentInput } from './marker.js';
@@ -214,6 +219,8 @@ export interface CreateIssueArgs {
   new_because?: string | undefined;
   /** Each close open ticket the new one is separate from. */
   distinct_from?: string[] | undefined;
+  /** A find_overlaps check_id: distinct_from is judged against the tickets that call returned. */
+  overlap_check?: string | undefined;
   /** On a product team, who notices this once it's done and what changes for them. */
   noticed_by?: string | undefined;
   /** Whether a visitor to production will notice this once it ships. */
@@ -224,6 +231,8 @@ export interface CreateIssueArgs {
 export interface StrictLinearOptions {
   gql: Gql;
   claims: ClaimStore;
+  /** find_overlaps results create_issue may judge distinct_from against (overlap.ts). */
+  overlapChecks?: OverlapCheckStore | undefined;
   /** The teams whose tickets carry ## Checks, and the rulebook interpreter that reads them (checks.ts). */
   checks?: ChecksRules | undefined;
   now?: () => Date;
@@ -324,6 +333,7 @@ const REMEMBERED_DESCRIPTIONS = 500;
 export class StrictLinear {
   private readonly gql: Gql;
   private readonly claims: ClaimStore;
+  private readonly overlapChecks: OverlapCheckStore;
   private readonly now: () => Date;
   private readonly mainBranch: string;
   private readonly productionEnv: string;
@@ -362,6 +372,7 @@ export class StrictLinear {
   constructor(options: StrictLinearOptions) {
     this.gql = options.gql;
     this.claims = options.claims;
+    this.overlapChecks = options.overlapChecks ?? memoryOverlapCheckStore();
     this.now = options.now ?? (() => new Date());
     this.mainBranch = options.mainBranch ?? 'main';
     this.productionEnv = options.productionEnv ?? 'production';
@@ -2193,8 +2204,16 @@ export class StrictLinear {
       first.trim(),
       description || undefined,
     );
+    const checkId = newCheckId();
+    this.overlapChecks.put(checkId, {
+      team: team.key,
+      hash: overlapTextHash(first, description || undefined),
+      candidates,
+      at: this.now().getTime(),
+    });
     return {
       team: team.key,
+      check_id: checkId,
       overlaps: candidates.map((c) => ({
         identifier: c.identifier,
         title: c.title,
@@ -2401,15 +2420,31 @@ export class StrictLinear {
     let overlapNote: string | undefined;
     let overlap: OverlapRefusal | undefined;
     if (!parentId) {
-      try {
-        ({ candidates, fallback: overlapNote } = await overlapCandidates(
-          this.gql,
-          team.key,
-          args.title.trim(),
-          description,
-        ));
-      } catch (error) {
-        overlapUnchecked = `the search for close open tickets failed (${errorMessage(error)}), so this was filed without that check`;
+      if (args.overlap_check) {
+        // The filer was shown these tickets for this exact text: judge distinct_from against them,
+        // not a second search that may rank differently or include a ticket filed since.
+        try {
+          candidates = checkedCandidates(
+            this.overlapChecks,
+            args.overlap_check,
+            team.key,
+            overlapTextHash(args.title, description),
+            this.now().getTime(),
+          );
+        } catch (error) {
+          refuseAll([...problems, errorMessage(error)]);
+        }
+      } else {
+        try {
+          ({ candidates, fallback: overlapNote } = await overlapCandidates(
+            this.gql,
+            team.key,
+            args.title.trim(),
+            description,
+          ));
+        } catch (error) {
+          overlapUnchecked = `the search for close open tickets failed (${errorMessage(error)}), so this was filed without that check`;
+        }
       }
       overlap = overlapRefusal(candidates, newBecause, args.distinct_from ?? []) ?? undefined;
     }
