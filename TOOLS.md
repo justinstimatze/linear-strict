@@ -195,6 +195,10 @@ A typed comment, headed `🤖 <author> · <date> · <kind>`. The server writes t
 
 Other arguments: `issue`, `kind` and `body` (required); `base`, required with `patch`, as for `set_state`; and `author_label`, the agent name shown when writing with a personal key.
 
+### `attach_file`
+
+Uploads an image and attaches it to the ticket, such as a screenshot someone sent with a report. Arguments: `issue`, `path` (absolute), `title` (optional; defaults to the file name). The server reads only files inside the directories `LINEAR_STRICT_ATTACH_DIRS` names (colon-separated, resolved through symlinks), at most 10 MB, whose bytes are a PNG, JPEG, GIF or WebP image; anything else is refused before an upload, and with the variable unset the tool is off. The attachment's metadata carries the image's sha256, so the same image attached again returns the first attachment (`attached: false`). The result's `markdown` embeds the image, for a comment or the description. Refused on a ticket with a hands-off label or outside `LINEAR_STRICT_TEAMS`.
+
 ### `link_slack_thread`
 
 Links a Slack thread to the ticket as a plain link. Arguments: `issue`, `url` (the permalink of the thread's first message, `https://<workspace>.slack.com/archives/<channel>/p<16 digits>`), and `sync` (default `false`). With `sync: true`, Linear's comment sync is on: Linear posts the ticket's updates in the thread, the thread's replies come back as comments, and Linear's Slack app posts a "comments are synced" message (it has to be in the channel). A thread syncs with one ticket only. Slack adds `?thread_ts=…&cid=…` to a permalink once the message has a thread, so the query string is dropped and a second call for the same thread returns the existing link (`linked: false`) instead of adding another. Refused on a ticket with a hands-off label, and for anything that isn't a Slack message permalink.

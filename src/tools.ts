@@ -533,6 +533,25 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
     annotations: { ...ADDS, idempotentHint: true },
   },
   {
+    name: 'attach_file',
+    description:
+      "Upload an image (PNG, JPEG, GIF or WebP) from this server's attach directory and attach it to the ticket, such as a screenshot someone sent. Pass the file's absolute path; anything outside the directories LINEAR_STRICT_ATTACH_DIRS names, or that is not an image, is refused, and the tool is off when that is unset. Attaching the same image again finds the first attachment. Returns markdown that embeds the image, to put in a comment or the description if it should show inline.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        issue: ISSUE_ARG,
+        path: { type: 'string', description: 'Absolute path of the image file' },
+        title: {
+          type: 'string',
+          description: "The attachment's title. Defaults to the file name.",
+        },
+      },
+      required: ['issue', 'path'],
+    },
+    output_schema: ANY_OBJECT,
+    annotations: { ...ADDS, idempotentHint: true },
+  },
+  {
     name: 'set_status',
     description:
       'Move a ticket to a workflow state by name. Moving to a completed state (Done) needs a Done when section with every item ticked and cited, any cited PR linked here merged, a linked PR merged into the main branch when any merged at all (link a promotion PR with set_fields link_prs), and your claim, and refuses, returning the diff, if the description changed since you claimed it. Moving a ticket labelled release-note or release-note-selfhost to Merged, Verify or a completed state without a well-formed Release note line returns release_note_missing (write the line with set_state), or is refused where the server sets LINEAR_STRICT_RELEASE_NOTE_GATE=block. This call carries no evidence of its own: write it into the description with set_state first, where this check and any close gate a project hooks onto this tool read it. Moving to a canceled state skips those checks, so it needs reason, which is posted as a comment. A duplicate state needs a duplicate relation first: post comment kind closed_by with relation "duplicate", then set the state. A closed PR titled DO NOT MERGE into the main branch, cited as a deliberate injury that shows a gate going red, passes the merged check and is named in injury_drafts.',
@@ -979,6 +998,9 @@ export function strictToolHandlers(
         descope_risk: opt(args, 'descope_risk'),
         sign_off: opt(args, 'sign_off'),
       }),
+    ),
+    attach_file: withArgs((args) =>
+      strict.attachFile(req(args, 'issue'), req(args, 'path'), opt(args, 'title')),
     ),
     link_slack_thread: withArgs((args) =>
       strict.linkSlackThread(req(args, 'issue'), req(args, 'url'), args['sync'] === true),

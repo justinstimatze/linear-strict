@@ -516,6 +516,58 @@ export function fakeGql(state: FakeState): Gql {
             },
           },
         };
+      case 'StrictIssueFiles':
+        return {
+          issue: {
+            attachments: {
+              nodes: state.attachments.map((a, i) => ({
+                id: `a-${String(i)}`,
+                url: a.url,
+                title: a.title,
+                metadata: a.metadata,
+              })),
+            },
+          },
+        };
+      case 'StrictFileUpload': {
+        const name = String(variables['filename']);
+        return {
+          fileUpload: {
+            success: true,
+            uploadFile: {
+              uploadUrl: `https://upload.fake/${name}?signed`,
+              assetUrl: `https://uploads.linear.fake/${String(state.calls.length)}/${name}`,
+              headers: [{ key: 'x-goog-meta-fake', value: 'signed' }],
+            },
+          },
+        };
+      }
+      case 'StrictAttachFile': {
+        const input = variables['input'] as {
+          issueId: string;
+          url: string;
+          title: string;
+          metadata: Record<string, unknown>;
+        };
+        if (input.issueId !== issue.id)
+          throw new Error(`fake Linear has no issue ${input.issueId}`);
+        state.attachments.push({
+          title: input.title,
+          url: input.url,
+          sourceType: 'upload',
+          metadata: input.metadata,
+        });
+        return {
+          attachmentCreate: {
+            success: true,
+            attachment: {
+              id: `a-${String(state.attachments.length - 1)}`,
+              url: input.url,
+              title: input.title,
+            },
+          },
+        };
+      }
       case 'StrictSlackLink': {
         if (variables['issueId'] !== issue.id)
           throw new Error(`fake Linear has no issue ${String(variables['issueId'])}`);
