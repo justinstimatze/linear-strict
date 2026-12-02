@@ -18,6 +18,7 @@ import { runInstallCli, signOffHookHealth } from './install.js';
 import { DEFAULT_JUDGE_MODEL, judgeSignOff } from './judge.js';
 import { modelFor, modelRouteFromEnv } from './model-call.js';
 import { DEFAULT_ROUTE_MODEL, routeJudge, teamRoutingFromEnv, type RouteJudge } from './route.js';
+import { teamScopeFromEnv } from './team-scope.js';
 import { checksRulesFromEnv } from './checks.js';
 import { type Elicitor, elicitSignOff, previewSignOff } from './sign-off.js';
 import { defaultStateDir, fileSignOffStore } from './sign-off-store.js';
@@ -81,6 +82,7 @@ async function main(): Promise<void> {
           releaseNoteGate: releaseNoteGateFromEnv(process.env),
           signOff,
           teamRouting,
+          teams: teamScopeFromEnv(process.env),
           checks,
           principal:
             principalConfig && principalGql

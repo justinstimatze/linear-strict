@@ -34,13 +34,18 @@ export const LIST_ISSUES_CAP = 2000;
 const LIST_COLUMNS = ['identifier', 'title', 'state', 'assignee', 'delegate', 'updatedAt'] as const;
 
 /** Linear's IssueFilter for the arguments. */
-export function listFilter(args: ListIssuesArgs) {
+/** Linear's filter for the arguments; with a team scope and no team named, only the scope's teams. */
+export function listFilter(args: ListIssuesArgs, scope?: readonly string[]) {
   const state = {
     ...(args.state ? { name: { eqIgnoreCase: args.state } } : {}),
     ...(args.open ? { type: { nin: ['completed', 'canceled'] } } : {}),
   };
   return {
-    ...(args.team ? { team: { key: { eqIgnoreCase: args.team } } } : {}),
+    ...(args.team
+      ? { team: { key: { eqIgnoreCase: args.team } } }
+      : scope
+        ? { team: { key: { in: [...scope] } } }
+        : {}),
     ...(Object.keys(state).length > 0 ? { state } : {}),
     ...(args.assignee_is_me ? { assignee: { isMe: { eq: true } } } : {}),
     ...(args.delegate_is_me ? { delegate: { isMe: { eq: true } } } : {}),
