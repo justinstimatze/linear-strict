@@ -91,3 +91,20 @@ export function fileOverlapCache(file = defaultOverlapCachePath()): OverlapCache
     },
   };
 }
+
+/**
+ * `LINEAR_STRICT_FIND_OVERLAPS_DEADLINE_MS`: how long find_overlaps waits for
+ * the model before Linear's searches answer instead. Unset: no deadline.
+ */
+export function findOverlapsDeadlineFromEnv(
+  env: Record<string, string | undefined>,
+): number | undefined {
+  const raw = env['LINEAR_STRICT_FIND_OVERLAPS_DEADLINE_MS']?.trim();
+  if (!raw) return undefined;
+  const ms = Number(raw);
+  if (!Number.isInteger(ms) || ms <= 0)
+    throw new Error(
+      'LINEAR_STRICT_FIND_OVERLAPS_DEADLINE_MS must be a whole number of milliseconds',
+    );
+  return ms;
+}

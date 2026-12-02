@@ -6,6 +6,7 @@ import type { OverlapReader } from '../overlap-model.js';
 import {
   type OverlapCache,
   fileOverlapCache,
+  findOverlapsDeadlineFromEnv,
   memoryOverlapCache,
   overlapCacheKey,
 } from '../overlap-cache.js';
@@ -35,6 +36,7 @@ function setup(options: {
   cache?: OverlapCache;
   overrides?: Partial<FakeState>;
   clock?: { at: number };
+  deadlineMs?: number;
 }) {
   const state = fakeState({
     teamTickets: structuredClone(team),
@@ -50,6 +52,7 @@ function setup(options: {
     now: () => new Date(clock.at),
     overlapReader: options.reader,
     overlapCache: options.cache ?? memoryOverlapCache(),
+    findOverlapsDeadlineMs: options.deadlineMs,
   });
   return { state, strict, clock };
 }
@@ -142,6 +145,55 @@ describe('find_overlaps', () => {
       strict.createIssue({ team: 'ENG', title: 'Logs keep chats', project_id: 'p-alpha' }),
     ).rejects.toMatchObject({ name: 'OverlapRefusal' });
     expect(calls).toBe(2);
+  });
+
+  it('answers from the searches when the model misses the deadline, and keeps its later answer', async () => {
+    let finish: (named: { identifier: string; reason: string }[]) => void = () => undefined;
+    let calls = 0;
+    const { strict } = setup({
+      deadlineMs: 5,
+      reader: () => {
+        calls += 1;
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      },
+    });
+    const early = await strict.findOverlaps('ENG', 'Logs keep chats');
+    expect(early.method).toBe('search');
+    expect(early.fallback).toMatch(/not answered within 5 ms.*create_issue still waits/);
+    expect(early.overlaps.map((o) => o.identifier)).toContain('ENG-7');
+    // The model's read carries on; once it lands, the same text is answered from it.
+    finish([{ identifier: 'ENG-12', reason: 'both change how long the log drain keeps chats' }]);
+    await new Promise((resolve) => setImmediate(resolve));
+    const later = await strict.findOverlaps('ENG', 'Logs keep chats');
+    expect(later).toMatchObject({ method: 'cache', overlaps: [{ identifier: 'ENG-12' }] });
+    // create_issue reuses the model's answer, not the searches'.
+    await expect(
+      strict.createIssue({ team: 'ENG', title: 'Logs keep chats', project_id: 'p-alpha' }),
+    ).rejects.toMatchObject({ name: 'OverlapRefusal', candidates: [{ identifier: 'ENG-12' }] });
+    expect(calls).toBe(1);
+  });
+
+  it('returns the model answer when it beats the deadline', async () => {
+    const { reader } = countingReader();
+    const { strict } = setup({ reader, deadlineMs: 1000 });
+    const result = await strict.findOverlaps('ENG', 'Logs keep chats');
+    expect(result).toMatchObject({ method: 'model', overlaps: [{ identifier: 'ENG-12' }] });
+    expect(result).not.toHaveProperty('fallback');
+  });
+
+  it('reads the deadline from the environment', () => {
+    expect(findOverlapsDeadlineFromEnv({})).toBeUndefined();
+    expect(findOverlapsDeadlineFromEnv({ LINEAR_STRICT_FIND_OVERLAPS_DEADLINE_MS: ' 4000 ' })).toBe(
+      4000,
+    );
+    expect(() =>
+      findOverlapsDeadlineFromEnv({ LINEAR_STRICT_FIND_OVERLAPS_DEADLINE_MS: '4s' }),
+    ).toThrow(/whole number/);
+    expect(() =>
+      findOverlapsDeadlineFromEnv({ LINEAR_STRICT_FIND_OVERLAPS_DEADLINE_MS: '0' }),
+    ).toThrow(/whole number/);
   });
 
   it('says the searches answered when no model is configured', async () => {

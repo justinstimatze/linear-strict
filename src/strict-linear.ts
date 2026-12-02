@@ -257,6 +257,13 @@ export interface StrictLinearOptions {
    */
   overlapCache?: OverlapCache | undefined;
   /**
+   * How long find_overlaps waits for the model before answering from
+   * Linear's searches instead. The model's read carries on and its answer is
+   * kept for create_issue, which always waits for it. Absent: find_overlaps
+   * waits for the model too.
+   */
+  findOverlapsDeadlineMs?: number | undefined;
+  /**
    * Keeps an agent's own work off the product teams: an agent filing onto
    * one has to say what a person using the product will notice. Off when
    * absent.
@@ -360,6 +367,7 @@ export class StrictLinear {
   >();
   private readonly overlapReader: OverlapReader | undefined;
   private readonly overlapCache: OverlapCache;
+  private readonly findOverlapsDeadlineMs: number | undefined;
   private readonly teamRouting: TeamRouting | undefined;
   private readonly checks: ChecksRules | undefined;
   private readonly titles: TeamTitles;
@@ -383,6 +391,7 @@ export class StrictLinear {
     this.principal = options.principal;
     this.overlapReader = options.overlapReader;
     this.overlapCache = options.overlapCache ?? memoryOverlapCache();
+    this.findOverlapsDeadlineMs = options.findOverlapsDeadlineMs;
     this.teamRouting = options.teamRouting;
     this.checks = options.checks;
     this.titles = new TeamTitles(this.gql);
@@ -2241,13 +2250,32 @@ export class StrictLinear {
     if (!team) throw new Error(`No team with key "${teamKey}". list_teams gives the keys.`);
     const [first = '', ...rest] = body.split('\n');
     const description = rest.join('\n').trim();
-    const { candidates, note, method } = await this.closeOpenTickets(
-      team.key,
-      first.trim(),
-      description || undefined,
-    );
-    if (method === 'model')
-      this.overlapCache.put(overlapCacheKey(team.key, body), candidates, this.now().getTime());
+    const title = first.trim();
+    const keep = ({ candidates, method }: { candidates: Candidate[]; method: string }) => {
+      if (method === 'model')
+        this.overlapCache.put(overlapCacheKey(team.key, body), candidates, this.now().getTime());
+    };
+    const full = this.closeOpenTickets(team.key, title, description || undefined);
+    const answer = await this.withinDeadline(full);
+    if (!answer) {
+      // The model is slower than the person waiting: Linear's searches answer now, and the
+      // model's answer is kept when it lands, for create_issue and a repeat call.
+      full.then(keep, () => undefined);
+      const candidates = await overlapCandidates(
+        this.gql,
+        team.key,
+        title,
+        description || undefined,
+      );
+      return {
+        team: team.key,
+        overlaps: candidates.map(overlapOut),
+        method: 'search' as const,
+        fallback: `the model reading the open tickets had not answered within ${String(this.findOverlapsDeadlineMs)} ms, so Linear's searches found these; create_issue still waits for the model before it files`,
+      };
+    }
+    const { candidates, note, method } = answer;
+    keep(answer);
     const fallback =
       method === 'search'
         ? (note ??
@@ -2255,16 +2283,27 @@ export class StrictLinear {
         : undefined;
     return {
       team: team.key,
-      overlaps: candidates.map((c) => ({
-        identifier: c.identifier,
-        title: c.title,
-        state: c.state,
-        url: c.url,
-        ...(c.why ? { why: c.why } : {}),
-      })),
+      overlaps: candidates.map(overlapOut),
       method,
       ...(fallback ? { fallback } : {}),
     };
+  }
+
+  /** The overlap answer, or null when find_overlaps' deadline passes first. */
+  private async withinDeadline<T>(work: Promise<T>): Promise<T | null> {
+    const deadline = this.findOverlapsDeadlineMs;
+    if (deadline === undefined || !this.overlapReader) return work;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(null);
+      }, deadline);
+    });
+    try {
+      return await Promise.race([work, late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**
@@ -2671,4 +2710,15 @@ function slackThreadLink(raw: string): string {
       `Nothing was linked: ${raw} is not a Slack message permalink. Pass the thread's first message as https://<workspace>.slack.com/archives/<channel>/p<16 digits>, from Copy link in Slack or chat.getPermalink.`,
     );
   return link;
+}
+
+/** One close ticket as find_overlaps returns it. */
+function overlapOut(c: Candidate) {
+  return {
+    identifier: c.identifier,
+    title: c.title,
+    state: c.state,
+    url: c.url,
+    ...(c.why ? { why: c.why } : {}),
+  };
 }

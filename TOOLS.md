@@ -250,6 +250,8 @@ The open tickets on a team that already cover the same work as some text, each w
 
 A model's answer is kept for an hour in the state dir (`overlaps.json`), keyed by the team and a hash of the text with case and whitespace folded. `create_issue` reuses it, instead of a second model call, when the ticket it files reads the same: its title, a blank line, then the description its sections build. Answers from the searches are not kept, so a filing after a failed model call tries the model again.
 
+With `LINEAR_STRICT_FIND_OVERLAPS_DEADLINE_MS` set, `find_overlaps` waits that long for the model, then answers from Linear's searches with a `fallback` saying so. The model's read carries on, and its answer is kept as above when it lands, so `create_issue` still files against the model's answer. Use it where a person is waiting on the reply, since a reasoning model's read can take tens of seconds.
+
 The result has `team`, `overlaps` (identifier, title, state, url, `why` when a model named it), `method` (`model`, `cache` or `search`), and `fallback`, set only when the searches stood in for the model, saying why.
 
 | Argument | Required | |
