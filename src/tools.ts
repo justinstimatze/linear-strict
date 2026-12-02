@@ -641,17 +641,23 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
   {
     name: 'find_overlaps',
     description:
-      "The open tickets on a team closest to some text, before anything is filed: the same search create_issue runs, so call it first and show the person any that already cover the request. The first line of text is read as the title. check_id names this result for an hour: pass it to create_issue as overlap_check, with the same title and description, and distinct_from is judged against these tickets. Linear's semanticSearch ranks them, so most are related only by wording: judge each yourself. method is always search; fallback is set when keyword search stood in for a failing semanticSearch, and says why.",
+      "The open tickets on a team closest to some text, before anything is filed: the same search create_issue runs, so call it first and show the person any that already cover the request. Give title and sections exactly as you will pass them to create_issue: the description is built the same way, and check_id names this result for an hour, so create_issue with overlap_check set to it and the same title and sections judges distinct_from against these tickets. Or give free text, whose first line is read as the title. Linear's semanticSearch ranks them, so most are related only by wording: judge each yourself. method is always search; fallback is set when keyword search stood in for a failing semanticSearch, and says why.",
     input_schema: {
       type: 'object',
       properties: {
         team: { type: 'string', description: 'Team key, e.g. ENG' },
+        title: {
+          type: 'string',
+          description: "The new ticket's title, as create_issue will get it",
+        },
+        sections: PATCH_SCHEMA,
         text: {
           type: 'string',
-          description: 'What the new work is: a title line, then any detail',
+          description:
+            'Instead of title and sections: what the new work is, a title line, then any detail',
         },
       },
-      required: ['team', 'text'],
+      required: ['team'],
     },
     output_schema: ANY_OBJECT,
     annotations: READ,
@@ -990,7 +996,13 @@ export function strictToolHandlers(
       strict.setStatus(req(args, 'issue'), req(args, 'state'), opt(args, 'reason')),
     ),
     set_fields: withArgs((args) => strict.setFields(req(args, 'issue'), fieldChanges(args))),
-    find_overlaps: withArgs((args) => strict.findOverlaps(req(args, 'team'), req(args, 'text'))),
+    find_overlaps: withArgs((args) =>
+      strict.findOverlaps(req(args, 'team'), {
+        text: opt(args, 'text'),
+        title: opt(args, 'title'),
+        sections: patches(args, 'sections'),
+      }),
+    ),
     create_issue: withArgs((args) =>
       strict.createIssue({
         team: req(args, 'team'),

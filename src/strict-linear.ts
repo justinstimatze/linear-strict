@@ -2182,13 +2182,26 @@ export class StrictLinear {
   }
 
   /**
-   * The open tickets on a team close to a piece of text, before anything is
-   * filed: the same search create_issue runs. The first line of the text is
-   * read as the title and the rest as the description.
+   * The open tickets on a team close to a new ticket, before anything is
+   * filed: the same search create_issue runs. Given a title and sections, the
+   * description is built exactly as create_issue builds it, so the check_id
+   * holds for that filing. Given free text, its first line is read as the
+   * title and the rest as the description.
    */
-  async findOverlaps(teamKey: string, text: string) {
-    const body = text.trim();
-    if (!body) throw new Error('text is empty');
+  async findOverlaps(
+    teamKey: string,
+    request:
+      | string
+      | {
+          text?: string | undefined;
+          title?: string | undefined;
+          sections?: SectionPatch[] | undefined;
+        },
+  ) {
+    const input = typeof request === 'string' ? { text: request } : request;
+    const body = (input.text ?? '').trim();
+    const given = (input.title ?? '').trim();
+    if (!body && !given) throw new Error('text is empty, and no title was given');
     checkTeamScope(this.teams, teamKey, `Team ${teamKey}`);
     const teams = await this.gql<{ teams: { nodes: { id: string; key: string }[] } }>(
       TEAM_BY_KEY_QUERY,
@@ -2196,8 +2209,16 @@ export class StrictLinear {
     );
     const team = teams.teams.nodes[0];
     if (!team) throw new Error(`No team with key "${teamKey}". list_teams gives the keys.`);
-    const [first = '', ...rest] = body.split('\n');
-    const description = rest.join('\n').trim();
+    let first: string;
+    let description: string | undefined;
+    if (given) {
+      first = given;
+      description = this.newIssueDescription(team.key, input.sections);
+    } else {
+      const [line = '', ...rest] = body.split('\n');
+      first = line;
+      description = rest.join('\n').trim();
+    }
     const { candidates, fallback } = await overlapCandidates(
       this.gql,
       team.key,
@@ -2287,6 +2308,20 @@ export class StrictLinear {
    * filing them as if filing were the fix. The result lists the filer's own
    * tickets still waiting for anyone to take them up.
    */
+  /** A new ticket's description from its sections: the one builder create_issue and find_overlaps share. */
+  private newIssueDescription(
+    teamKey: string,
+    sections: SectionPatch[] | undefined,
+  ): string | undefined {
+    return sections?.length
+      ? applySectionPatches(
+          '',
+          sections,
+          checksApply(this.checks, teamKey) ? CHECKS_PATCHABLE_SECTIONS : PATCHABLE_SECTIONS,
+        )
+      : undefined;
+  }
+
   async createIssue(args: CreateIssueArgs) {
     if (!args.title.trim()) throw new Error('title is empty');
     checkTeamScope(this.teams, args.team, `Team ${args.team}`);
@@ -2330,13 +2365,7 @@ export class StrictLinear {
       }
     }
 
-    const description = args.sections?.length
-      ? applySectionPatches(
-          '',
-          args.sections,
-          checksApply(this.checks, team.key) ? CHECKS_PATCHABLE_SECTIONS : PATCHABLE_SECTIONS,
-        )
-      : undefined;
+    const description = this.newIssueDescription(team.key, args.sections);
     if (description !== undefined) {
       const m = checksApply(this.checks, team.key);
       if (m) problems.push(...checksWriteProblems(m, '', description));
