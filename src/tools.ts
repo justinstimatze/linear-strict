@@ -521,6 +521,11 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
           type: 'string',
           description: 'https://<workspace>.slack.com/archives/<channel>/p<16 digits>',
         },
+        sync: {
+          type: 'boolean',
+          description:
+            'Default true. A Slack thread syncs with one ticket only: pass false to link a second ticket from the same thread as a plain link, with no comment sync.',
+        },
       },
       required: ['issue', 'url'],
     },
@@ -976,7 +981,7 @@ export function strictToolHandlers(
       }),
     ),
     link_slack_thread: withArgs((args) =>
-      strict.linkSlackThread(req(args, 'issue'), req(args, 'url')),
+      strict.linkSlackThread(req(args, 'issue'), req(args, 'url'), args['sync'] !== false),
     ),
     comment: withArgs((args) => {
       const patch = patches(args, 'patch');

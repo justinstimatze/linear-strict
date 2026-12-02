@@ -1670,7 +1670,7 @@ export class StrictLinear {
    * has a thread, so the link is stored without its query: the same thread
    * always gives the same link, and a second call finds the first.
    */
-  async linkSlackThread(id: string, url: string) {
+  async linkSlackThread(id: string, url: string, sync = true) {
     const link = slackThreadLink(url);
     const issue = await this.writable(id);
     const existing = await this.gql<{
@@ -1688,12 +1688,13 @@ export class StrictLinear {
       };
     const data = await this.gql<{
       attachmentLinkSlack: { success: boolean; attachment: { id: string; url: string } };
-    }>(SLACK_LINK, { issueId: issue.id, url: link });
+    }>(SLACK_LINK, { issueId: issue.id, url: link, sync });
     if (!data.attachmentLinkSlack.success)
       throw new Error('Linear reported attachmentLinkSlack as unsuccessful');
     return {
       issue: issue.identifier,
       linked: true,
+      synced: sync,
       attachment: data.attachmentLinkSlack.attachment,
     };
   }
