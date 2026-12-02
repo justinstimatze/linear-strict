@@ -85,8 +85,9 @@ export const ISSUE_ATTACHMENTS_QUERY = `query StrictIssueAttachments($id: String
 }`;
 
 // syncToCommentThread makes Linear post the issue's updates in the thread and its replies as comments.
-export const SLACK_LINK = `mutation StrictSlackLink($issueId: String!, $url: String!) {
-  attachmentLinkSlack(issueId: $issueId, url: $url, syncToCommentThread: true) { success attachment { id url } }
+// A Slack thread syncs with one issue only; a second ticket from the same thread gets the link with sync off.
+export const SLACK_LINK = `mutation StrictSlackLink($issueId: String!, $url: String!, $sync: Boolean!) {
+  attachmentLinkSlack(issueId: $issueId, url: $url, syncToCommentThread: $sync) { success attachment { id url } }
 }`;
 
 // "contributes" links the PR without the magic-word automation "closes" carries, which would

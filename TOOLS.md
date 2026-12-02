@@ -10,9 +10,9 @@ The server advertises the tools below and registers no MCP resources or prompts.
 
 The whole ticket: full description, every comment oldest first across all pages, who edited the description and when, relations, subscribers, children, linked pull requests and other attachments.
 
-| Argument | Required | |
-|---|---|---|
-| `issue` | yes | |
+| Argument | Required |     |
+| -------- | -------- | --- |
+| `issue`  | yes      |     |
 
 Along with the ticket it returns:
 
@@ -28,10 +28,10 @@ Along with the ticket it returns:
 
 The description's past versions, from the snapshots Linear saves as the description is edited. Each version has its time, who made it, and a line diff against the version before; version 1 comes whole. Snapshots that changed nothing in the text are not counted as versions.
 
-| Argument | Required | |
-|---|---|---|
-| `issue` | yes | |
-| `blame` | no | Also attribute each line of the current description to the version that introduced it |
+| Argument | Required |                                                                                       |
+| -------- | -------- | ------------------------------------------------------------------------------------- |
+| `issue`  | yes      |                                                                                       |
+| `blame`  | no       | Also attribute each line of the current description to the version that introduced it |
 
 - `current` — whether the live description is in a version yet. Edits made close together can share one version, and the newest edit may not be in one; when it is not, `diff_from_latest_version` shows what is newer. Under `blame`, such lines have `version: null`.
 - `unrendered` — any node type in a snapshot this server cannot render as markdown. Its text is kept, so a diff near it can show formatting that did not change.
@@ -42,15 +42,15 @@ Every ticket matching the filters, in one call. The server pages through Linear 
 
 A failed page is refused outright rather than answered with part of the set, and so is a set of more than 2,000 tickets, with the filters to narrow it by.
 
-| Argument | Required | |
-|---|---|---|
-| `query` | | Full-text search |
-| `team` | | Team key |
-| `state` | | State name |
-| `assignee_is_me`, `delegate_is_me` | | Boolean filters |
-| `cycle` | | Cycle number within `team` (required with it) |
-| `project` | | Project name or id |
-| `open` | | Only tickets not in a completed or canceled state |
+| Argument                           | Required |                                                   |
+| ---------------------------------- | -------- | ------------------------------------------------- |
+| `query`                            |          | Full-text search                                  |
+| `team`                             |          | Team key                                          |
+| `state`                            |          | State name                                        |
+| `assignee_is_me`, `delegate_is_me` |          | Boolean filters                                   |
+| `cycle`                            |          | Cycle number within `team` (required with it)     |
+| `project`                          |          | Project name or id                                |
+| `open`                             |          | Only tickets not in a completed or canceled state |
 
 ### `list_teams`
 
@@ -60,19 +60,19 @@ Every team with its key and workflow states in board order. The state names are 
 
 Cycles, earliest first.
 
-| Argument | Required | |
-|---|---|---|
-| `team` | | Team key; omit for every team |
-| `when` | | `current` (active and next, the default), `upcoming`, `past` or `all` |
+| Argument | Required |                                                                       |
+| -------- | -------- | --------------------------------------------------------------------- |
+| `team`   |          | Team key; omit for every team                                         |
+| `when`   |          | `current` (active and next, the default), `upcoming`, `past` or `all` |
 
 ### `list_projects`
 
 Projects with status, lead, teams, dates, progress and health.
 
-| Argument | Required | |
-|---|---|---|
-| `team` | | Team key |
-| `include_closed` | | Include completed and canceled projects |
+| Argument         | Required |                                         |
+| ---------------- | -------- | --------------------------------------- |
+| `team`           |          | Team key                                |
+| `include_closed` |          | Include completed and canceled projects |
 
 ### `list_initiatives`
 
@@ -86,12 +86,12 @@ These four lists walk every page. Anything not fetched, including a nested list 
 
 Your inbox, newest first, as pointers: notification id, type, time, whether it is read, the actor and whether they are an agent or a person, and the ticket. Linear's title and subtitle are excerpts, so they are left out; read the ticket with `get_issue`. Snoozed notifications are not unread until the snooze ends. Unread-only reads at most 10 pages per call, and stops once it has every unread notification Linear counts; `next_cursor` continues.
 
-| Argument | Required | |
-|---|---|---|
-| `unread_only` | | Default true |
-| `since` | | Only notifications created on or after this date |
-| `first` | | How many to return, 1–100, default 50 |
-| `after` | | `next_cursor` from the previous call |
+| Argument      | Required |                                                  |
+| ------------- | -------- | ------------------------------------------------ |
+| `unread_only` |          | Default true                                     |
+| `since`       |          | Only notifications created on or after this date |
+| `first`       |          | How many to return, 1–100, default 50            |
+| `after`       |          | `next_cursor` from the previous call             |
 
 When `has_more` is true, pass `next_cursor` as `after`. If a later page fails, the call returns what it has with `stopped_early` and a cursor that resumes at the failed page.
 
@@ -99,28 +99,28 @@ When `has_more` is true, pass `next_cursor` as `after`. If a later page fails, t
 
 The inbox of the human this identity acts for, not the identity's own — same arguments and shape as `notifications`, a deliberately separate tool rather than a parameter, so which inbox a call reads is never ambiguous. Needs `LINEAR_PRINCIPAL_TOKEN` and `LINEAR_PRINCIPAL_ID` set in the server's environment; refuses if either is missing, and refuses if the token resolves to a different Linear user than `LINEAR_PRINCIPAL_ID` names. `mark_principal_notifications_read` is its write twin.
 
-| Argument | Required | |
-|---|---|---|
-| `unread_only` | | Default true |
-| `since` | | Only notifications created on or after this date |
-| `first` | | How many to return, 1–100, default 50 |
-| `after` | | `next_cursor` from the previous call |
+| Argument      | Required |                                                  |
+| ------------- | -------- | ------------------------------------------------ |
+| `unread_only` |          | Default true                                     |
+| `since`       |          | Only notifications created on or after this date |
+| `first`       |          | How many to return, 1–100, default 50            |
+| `after`       |          | `next_cursor` from the previous call             |
 
 ### `mark_principal_notifications_read`
 
 Marks notifications in the principal's inbox read. Only notifications `get_principal_notifications` returned in this server process can be marked; any other id is refused in its own result. The principal token can write anything its human can, and this list is what narrows it to marking read what an agent was shown. Pass `ids`, or `only_agent_actors: true` to mark every unread one whose actor is an agent or integration, optionally only those created before `before`. A principal token without write access is refused with a message saying so, rather than Linear's scope error.
 
-| Argument | Required | |
-|---|---|---|
-| `ids` | one of | Ids from `get_principal_notifications` |
-| `only_agent_actors` | one of | `true`: every unread one an agent or integration caused |
-| `before` | | With `only_agent_actors`, only those created before this date |
+| Argument            | Required |                                                               |
+| ------------------- | -------- | ------------------------------------------------------------- |
+| `ids`               | one of   | Ids from `get_principal_notifications`                        |
+| `only_agent_actors` | one of   | `true`: every unread one an agent or integration caused       |
+| `before`            |          | With `only_agent_actors`, only those created before this date |
 
 ### `mark_notifications_read`
 
-| Argument | Required | |
-|---|---|---|
-| `ids` | yes | Notification ids from `notifications` |
+| Argument | Required |                                       |
+| -------- | -------- | ------------------------------------- |
+| `ids`    | yes      | Notification ids from `notifications` |
 
 Each id is reported separately; one failure does not stop the rest.
 
@@ -130,19 +130,19 @@ Each id is reported separately; one failure does not stop the rest.
 
 Takes the ticket and records its description as it stands. An agent (app) identity becomes the delegate, whether or not a person is assignee, following Linear's delegation model. A person's key becomes the assignee. Refuses a ticket assigned or delegated to another agent. Claiming again is how you acknowledge a changed description.
 
-| Argument | Required | |
-|---|---|---|
-| `issue` | yes | |
-| `as` | | `assignee` or `delegate`, overriding the automatic choice |
-| `take_over` | | Take the assignment from the person who holds it, only when they handed it to you |
+| Argument    | Required |                                                                                   |
+| ----------- | -------- | --------------------------------------------------------------------------------- |
+| `issue`     | yes      |                                                                                   |
+| `as`        |          | `assignee` or `delegate`, overriding the automatic choice                         |
+| `take_over` |          | Take the assignment from the person who holds it, only when they handed it to you |
 
 ### `check_claim`
 
 Whether the description changed since your claim, with a line diff. Run it before opening or merging a PR.
 
-| Argument | Required | |
-|---|---|---|
-| `issue` | yes | |
+| Argument | Required |     |
+| -------- | -------- | --- |
+| `issue`  | yes      |     |
 
 ## Writing
 
@@ -150,16 +150,16 @@ Whether the description changed since your claim, with a line diff. Run it befor
 
 Patches named sections of the description (`Observed`, `Cause`, `Fix`, `Done when`), moves the reconciled marker, or both. A patch can also set `Impact`, the one plain-language line at the top of the description saying who notices the work; it takes mode `replace` and a single line, and replaces any `Impact:` line already there. `Observed` lines must read `YYYY-MM-DD · source · result`, optionally with a time after the date; `Done when` lines must be checklist items. `Open questions` changes only through `comment`.
 
-| Argument | Required | |
-|---|---|---|
-| `issue` | yes | |
-| `base` | yes | `description_sha` of the description the patch was written against, from `get_issue` or your last write's result |
-| `patch` | | List of `{ section, mode: "append" \| "replace", body }` |
-| `reconciled_through` | | Comment id the description now accounts for |
-| `accounts_for` | | With `reconciled_through`: `{ comment, how, reason? }` for each comment the marker moves past |
-| `descope_reason` | | Why an unticked `Done when` item no longer applies. Needed when the patch removes or rewords one |
-| `descope_risk` | | With `descope_reason`: what stops being checked if the person approves, and what could get through because of it |
-| `sign_off` | | The token from a refusal that asked the agent to put a sign-off question to its user; the retry passes it after they answer |
+| Argument             | Required |                                                                                                                             |
+| -------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `issue`              | yes      |                                                                                                                             |
+| `base`               | yes      | `description_sha` of the description the patch was written against, from `get_issue` or your last write's result            |
+| `patch`              |          | List of `{ section, mode: "append" \| "replace", body }`                                                                    |
+| `reconciled_through` |          | Comment id the description now accounts for                                                                                 |
+| `accounts_for`       |          | With `reconciled_through`: `{ comment, how, reason? }` for each comment the marker moves past                               |
+| `descope_reason`     |          | Why an unticked `Done when` item no longer applies. Needed when the patch removes or rewords one                            |
+| `descope_risk`       |          | With `descope_reason`: what stops being checked if the person approves, and what could get through because of it            |
+| `sign_off`           |          | The token from a refusal that asked the agent to put a sign-off question to its user; the retry passes it after they answer |
 
 The form shows `descope_reason` and `descope_risk` on one line each, so each is refused past 100 characters.
 
@@ -185,29 +185,29 @@ A write that ticks a `Done when` item without a citation still lands, and the re
 
 A typed comment, headed `🤖 <author> · <date> · <kind>`. The server writes the header from `kind`, so `body` holds only the content. A header typed at the top of `body` is dropped, even one naming another kind, as is a `Description updated` line typed at the end when the call carries a patch. An `author_label` that is a whole header keeps only the name.
 
-| Kind | Required with it | Effect on the description |
-|---|---|---|
-| `evidence` | | Optional `patch`, usually an `Observed` line |
-| `correction` | `patch` | The patch that makes the description say the corrected thing |
-| `ask` | | Adds an `OPEN` row under `Open questions`; `ask_to` names who should answer. When it names one member of the workspace, the comment mentions them by profile link, which notifies them; `ask_to_mentioned` says whether it did |
-| `answer` | `answers` (e.g. `Q3`) | Flips that row to `ANSWERED` with a link to this comment |
-| `closed_by` | `closed_by`, `relation` | Sets the Linear relation (`duplicate` or `fixed_there`) and records it under `Fix` |
+| Kind         | Required with it        | Effect on the description                                                                                                                                                                                                      |
+| ------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `evidence`   |                         | Optional `patch`, usually an `Observed` line                                                                                                                                                                                   |
+| `correction` | `patch`                 | The patch that makes the description say the corrected thing                                                                                                                                                                   |
+| `ask`        |                         | Adds an `OPEN` row under `Open questions`; `ask_to` names who should answer. When it names one member of the workspace, the comment mentions them by profile link, which notifies them; `ask_to_mentioned` says whether it did |
+| `answer`     | `answers` (e.g. `Q3`)   | Flips that row to `ANSWERED` with a link to this comment                                                                                                                                                                       |
+| `closed_by`  | `closed_by`, `relation` | Sets the Linear relation (`duplicate` or `fixed_there`) and records it under `Fix`                                                                                                                                             |
 
 Other arguments: `issue`, `kind` and `body` (required); `base`, required with `patch`, as for `set_state`; and `author_label`, the agent name shown when writing with a personal key.
 
 ### `link_slack_thread`
 
-Links a Slack thread to the ticket with Linear's comment sync on: Linear posts the ticket's updates in the thread, and replies in the thread come back as comments. Arguments: `issue`, `url` (the permalink of the thread's first message, `https://<workspace>.slack.com/archives/<channel>/p<16 digits>`). Slack adds `?thread_ts=…&cid=…` to a permalink once the message has a thread, so the query string is dropped and a second call for the same thread returns the existing link (`linked: false`) instead of adding another. Refused on a ticket with a hands-off label, and for anything that isn't a Slack message permalink. Linear's Slack app has to be in the channel for the sync to post there.
+Links a Slack thread to the ticket with Linear's comment sync on: Linear posts the ticket's updates in the thread, and replies in the thread come back as comments. Arguments: `issue`, `url` (the permalink of the thread's first message, `https://<workspace>.slack.com/archives/<channel>/p<16 digits>`), and `sync` (default `true`). A Slack thread syncs with one ticket only, so a second ticket filed from the same thread is linked with `sync: false`: a plain link, with no comment sync. Slack adds `?thread_ts=…&cid=…` to a permalink once the message has a thread, so the query string is dropped and a second call for the same thread returns the existing link (`linked: false`) instead of adding another. Refused on a ticket with a hands-off label, and for anything that isn't a Slack message permalink. Linear's Slack app has to be in the channel for the sync to post there.
 
 ### `set_status`
 
 Moves the ticket to a workflow state by name. A completed state needs a `Done when` section with every item ticked and cited, your claim, and a description unchanged since the claim. If it changed, the refusal carries the diff; if items are open or uncited, it lists them. Tick an item with `set_state` once its check has run, citing what showed it after the item's text: `- [x] <item> · <evidence>`, where evidence is a commit SHA, a PR (`#123`), a `file:line`, a link, a CI run, `Observed 2` for a line already under Observed, or `` `command` → result ``. A cited PR that is linked to the ticket must be merged; one linked elsewhere can't be checked and passes. When linked PRs have merged and every one of them went into a branch other than the main one (`LINEAR_STRICT_MAIN_BRANCH`, default `main`), the move is refused: merged work waiting to ship belongs in a state that isn't completed, and work that reached main through a PR not linked here needs that PR linked with `set_fields` `link_prs`. A linked release, or a merged PR with no recorded target branch, skips this check. An item that no longer applies is dropped through `set_state` with `descope_reason`. The claim is cleared when the ticket completes. The call takes no evidence of its own, so write it into the description with `set_state` first; that is where this check, and any close-gate hook a project puts on this tool, can read it.
 
-| Argument | Required | |
-|---|---|---|
-| `issue` | yes | |
-| `state` | yes | State name, e.g. `Done` |
-| `reason` | | Why the work stops. Required for a canceled state, which skips the Done checks; posted as a comment |
+| Argument | Required |                                                                                                     |
+| -------- | -------- | --------------------------------------------------------------------------------------------------- |
+| `issue`  | yes      |                                                                                                     |
+| `state`  | yes      | State name, e.g. `Done`                                                                             |
+| `reason` |          | Why the work stops. Required for a canceled state, which skips the Done checks; posted as a comment |
 
 A cited PR whose merge status Linear's GitHub integration didn't record passes, and the result names it under `unchecked_prs`. If the linked PRs couldn't be read, the main-branch check is skipped and `unchecked_branch` says so. A cited PR that is closed, targets the main branch and has a title starting `DO NOT MERGE` (or `do-not-merge`) is taken as a deliberate injury that shows a gate going red: it passes, and `injury_drafts` names it. Linear doesn't give a PR's commits, so whether each one is on main or names itself the injury is left to the repository's own hook.
 
@@ -233,17 +233,17 @@ A ticket needs a home: `parent` or `project_id`. A sub-ticket goes in its parent
 
 The result also has `your_unclaimed`: the tickets this identity filed on the team that are still in Triage, Todo or Backlog with no delegate. It gives `total` (counted to 200), `older_than_7_days`, and the ten oldest as rows of identifier, title, state and age in days.
 
-| Argument | Required | |
-|---|---|---|
-| `team` | yes | Team key |
-| `title` | yes | |
-| `sections` | | Object keyed by section name |
-| `parent` | one of these | The ticket this work is part of; skips the search |
-| `project_id` | one of these | |
-| `new_because` | | Why the work is none of the close tickets, at most 300 characters |
-| `distinct_from` | with `new_because` | Each close ticket's identifier |
-| `overlap_check` | no | A `find_overlaps` `check_id` for this exact title and description: `distinct_from` is judged against the tickets that call returned instead of a new search. Refused if the text or team differs, or the check is over an hour old |
-| `subscribers` | | People to add as watchers, resolved like `set_fields` `add_subscribers` before anything is filed; the result lists who was subscribed |
+| Argument        | Required           |                                                                                                                                                                                                                                    |
+| --------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `team`          | yes                | Team key                                                                                                                                                                                                                           |
+| `title`         | yes                |                                                                                                                                                                                                                                    |
+| `sections`      |                    | Object keyed by section name                                                                                                                                                                                                       |
+| `parent`        | one of these       | The ticket this work is part of; skips the search                                                                                                                                                                                  |
+| `project_id`    | one of these       |                                                                                                                                                                                                                                    |
+| `new_because`   |                    | Why the work is none of the close tickets, at most 300 characters                                                                                                                                                                  |
+| `distinct_from` | with `new_because` | Each close ticket's identifier                                                                                                                                                                                                     |
+| `overlap_check` | no                 | A `find_overlaps` `check_id` for this exact title and description: `distinct_from` is judged against the tickets that call returned instead of a new search. Refused if the text or team differs, or the check is over an hour old |
+| `subscribers`   |                    | People to add as watchers, resolved like `set_fields` `add_subscribers` before anything is filed; the result lists who was subscribed                                                                                              |
 
 ### `find_overlaps`
 
@@ -251,12 +251,12 @@ The open tickets on a team closest to some text, before anything is filed: the s
 
 The result has `team`, `check_id`, `overlaps` (identifier, title, state, url; at most fifteen, closest first), `method` (always `search`), and `fallback`, set only when keyword search stood in for a failing `semanticSearch`, saying why. `check_id` names this result for an hour: `create_issue` with `overlap_check` set to it, and the same title and description, judges `distinct_from` against these tickets, so a ticket filed or re-ranked between the two calls doesn't refuse a filing the filer already reviewed. Checks are kept in `overlap-checks.json` in the state directory. Nothing judges the candidates: most are close only in wording, and the caller decides which, if any, already cover the request.
 
-| Argument | Required | |
-|---|---|---|
-| `team` | yes | Team key |
-| `title` | or `text` | The new ticket's title, as `create_issue` will get it |
-| `sections` | no | With `title`: the sections `create_issue` will get; the description is built by the same code, so the `check_id` holds for exactly that filing |
-| `text` | or `title` | Free text instead: a title line, then any detail |
+| Argument   | Required   |                                                                                                                                                |
+| ---------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `team`     | yes        | Team key                                                                                                                                       |
+| `title`    | or `text`  | The new ticket's title, as `create_issue` will get it                                                                                          |
+| `sections` | no         | With `title`: the sections `create_issue` will get; the description is built by the same code, so the `check_id` holds for exactly that filing |
+| `text`     | or `title` | Free text instead: a title line, then any detail                                                                                               |
 
 ### `whoami`
 

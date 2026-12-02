@@ -23,7 +23,15 @@ describe('link_slack_thread', () => {
     const result = await strict.linkSlackThread('ENG-1', THREADED);
     expect(result).toMatchObject({ issue: 'ENG-1', linked: true, attachment: { url: PLAIN } });
     const call = state.calls.find((c) => c.operation === 'StrictSlackLink');
-    expect(call?.variables).toEqual({ issueId: state.issue.id, url: PLAIN });
+    expect(call?.variables).toEqual({ issueId: state.issue.id, url: PLAIN, sync: true });
+  });
+
+  it('links a second ticket from the same thread with sync off, since a thread syncs with one ticket', async () => {
+    const { state, strict } = setup();
+    const result = await strict.linkSlackThread('ENG-1', THREADED, false);
+    expect(result).toMatchObject({ linked: true, synced: false });
+    const call = state.calls.find((c) => c.operation === 'StrictSlackLink');
+    expect(call?.variables).toEqual({ issueId: state.issue.id, url: PLAIN, sync: false });
   });
 
   it('finds the existing link on a second call for the same thread, in either form', async () => {
