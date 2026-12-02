@@ -242,13 +242,14 @@ The result also has `your_unclaimed`: the tickets this identity filed on the tea
 | `project_id` | one of these | |
 | `new_because` | | Why the work is none of the close tickets, at most 300 characters |
 | `distinct_from` | with `new_because` | Each close ticket's identifier |
+| `overlap_check` | no | A `find_overlaps` `check_id` for this exact title and description: `distinct_from` is judged against the tickets that call returned instead of a new search. Refused if the text or team differs, or the check is over an hour old |
 | `subscribers` | | People to add as watchers, resolved like `set_fields` `add_subscribers` before anything is filed; the result lists who was subscribed |
 
 ### `find_overlaps`
 
 The open tickets on a team closest to some text, before anything is filed: the search `create_issue` runs without a parent, so what it shows is what `create_issue` will ask the filer to account for. The first line of `text` is read as the title and the rest as the description. It takes about a second on a team of a few thousand tickets.
 
-The result has `team`, `overlaps` (identifier, title, state, url; at most fifteen, closest first), `method` (always `search`), and `fallback`, set only when keyword search stood in for a failing `semanticSearch`, saying why. Nothing judges the candidates: most are close only in wording, and the caller decides which, if any, already cover the request.
+The result has `team`, `check_id`, `overlaps` (identifier, title, state, url; at most fifteen, closest first), `method` (always `search`), and `fallback`, set only when keyword search stood in for a failing `semanticSearch`, saying why. `check_id` names this result for an hour: `create_issue` with `overlap_check` set to it, and the same title and description, judges `distinct_from` against these tickets, so a ticket filed or re-ranked between the two calls doesn't refuse a filing the filer already reviewed. Checks are kept in `overlap-checks.json` in the state directory. Nothing judges the candidates: most are close only in wording, and the caller decides which, if any, already cover the request.
 
 | Argument | Required | |
 |---|---|---|

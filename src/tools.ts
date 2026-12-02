@@ -641,7 +641,7 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
   {
     name: 'find_overlaps',
     description:
-      "The open tickets on a team closest to some text, before anything is filed: the same search create_issue runs, so call it first and show the person any that already cover the request. The first line of text is read as the title. Linear's semanticSearch ranks them, so most are related only by wording: judge each yourself. method is always search; fallback is set when keyword search stood in for a failing semanticSearch, and says why.",
+      "The open tickets on a team closest to some text, before anything is filed: the same search create_issue runs, so call it first and show the person any that already cover the request. The first line of text is read as the title. check_id names this result for an hour: pass it to create_issue as overlap_check, with the same title and description, and distinct_from is judged against these tickets. Linear's semanticSearch ranks them, so most are related only by wording: judge each yourself. method is always search; fallback is set when keyword search stood in for a failing semanticSearch, and says why.",
     input_schema: {
       type: 'object',
       properties: {
@@ -679,6 +679,11 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
           type: 'string',
           description:
             'Why this work is separate from every close open ticket the server named, in one sentence of at most 300 characters. Posted on the new ticket.',
+        },
+        overlap_check: {
+          type: 'string',
+          description:
+            'The check_id find_overlaps returned for this exact title and description (first line the title, the rest the description as filed). distinct_from is then judged against the tickets that call returned, not a fresh search. Refused if the text differs or the check is over an hour old.',
         },
         distinct_from: {
           type: 'array',
@@ -995,6 +1000,7 @@ export function strictToolHandlers(
         project_id: opt(args, 'project_id'),
         new_because: opt(args, 'new_because'),
         distinct_from: strings(args, 'distinct_from'),
+        overlap_check: opt(args, 'overlap_check'),
         noticed_by: opt(args, 'noticed_by'),
         release_note: releaseNoteArg(args['release_note']),
         subscribers: strings(args, 'subscribers'),

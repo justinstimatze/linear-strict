@@ -18,7 +18,11 @@
  * request, sees all fifteen and decides. Neither search returns a score, so
  * there is no threshold to tune.
  */
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import type { Gql } from './graphql.js';
+import { defaultStateDir } from './sign-off-store.js';
 
 /** How many of the closest open tickets a filer has to account for. */
 export const OVERLAP_SHOWN = 15;
@@ -174,6 +178,99 @@ export function overlapRefusal(
     );
   }
   return null;
+}
+
+/** How long a find_overlaps result stands in for create_issue's own search. */
+export const OVERLAP_CHECK_TTL_MS = 60 * 60 * 1000;
+
+/**
+ * One find_overlaps result, kept so create_issue can judge distinct_from
+ * against the tickets the filer was actually shown rather than a second
+ * search that may rank differently, or include a ticket filed in between.
+ */
+export interface OverlapCheck {
+  team: string;
+  /** overlapTextHash of the title and description that were searched. */
+  hash: string;
+  candidates: Candidate[];
+  /** Epoch milliseconds. */
+  at: number;
+}
+
+export interface OverlapCheckStore {
+  put(id: string, check: OverlapCheck): void;
+  get(id: string): OverlapCheck | null;
+}
+
+/** The text a check covers: the title and description, whitespace at either end ignored. */
+export function overlapTextHash(title: string, description: string | undefined): string {
+  return createHash('sha256')
+    .update(`${title.trim()}\n${(description ?? '').trim()}`)
+    .digest('hex')
+    .substring(0, 16);
+}
+
+export const newCheckId = () => `ovl_${randomBytes(9).toString('hex')}`;
+
+export function memoryOverlapCheckStore(): OverlapCheckStore {
+  const checks = new Map<string, OverlapCheck>();
+  return {
+    put: (id, check) => void checks.set(id, check),
+    get: (id) => checks.get(id) ?? null,
+  };
+}
+
+/**
+ * Checks on the machine running the server, so a token refresh or a restart
+ * within the hour keeps them. Expired ones are dropped on each write.
+ */
+export function fileOverlapCheckStore(
+  file = path.join(defaultStateDir(), 'overlap-checks.json'),
+  now: () => number = Date.now,
+): OverlapCheckStore {
+  const load = (): Record<string, OverlapCheck> => {
+    try {
+      return JSON.parse(readFileSync(file, 'utf8')) as Record<string, OverlapCheck>;
+    } catch {
+      return {};
+    }
+  };
+  return {
+    put: (id, check) => {
+      const kept = Object.fromEntries(
+        Object.entries(load()).filter(([, c]) => now() - c.at < OVERLAP_CHECK_TTL_MS),
+      );
+      kept[id] = check;
+      mkdirSync(path.dirname(file), { recursive: true });
+      const tmp = `${file}.${String(process.pid)}.tmp`;
+      writeFileSync(tmp, JSON.stringify(kept), { mode: 0o600 });
+      renameSync(tmp, file);
+    },
+    get: (id) => load()[id] ?? null,
+  };
+}
+
+/**
+ * The candidates an overlap_check stands for, or why it can't be used. The
+ * check holds only for the same team and the same text, within the hour.
+ */
+export function checkedCandidates(
+  store: OverlapCheckStore,
+  id: string,
+  team: string,
+  hash: string,
+  now: number,
+): Candidate[] {
+  const check = store.get(id.trim());
+  if (!check || now - check.at >= OVERLAP_CHECK_TTL_MS)
+    throw new Error(
+      `Nothing was filed: overlap_check ${id} is unknown or over an hour old. Call find_overlaps again and file with its check_id.`,
+    );
+  if (check.team.toUpperCase() !== team.toUpperCase() || check.hash !== hash)
+    throw new Error(
+      `Nothing was filed: overlap_check ${id} was for different text than this ticket's title and description. Call find_overlaps with the text you are filing and use its check_id.`,
+    );
+  return check.candidates;
 }
 
 export function newBecauseArg(value: string | undefined): string | undefined {
