@@ -5,7 +5,7 @@ import { COMMENT_KINDS, type CommentKind } from './comment-rules.js';
 import type { Accounting } from './reconcile.js';
 import type { StrictLinear } from './strict-linear.js';
 import { CYCLE_WHEN, type CycleWhen } from './workspace.js';
-import { releaseNoteArg } from './release-note.js';
+import { RELEASE_NOTE_AREAS, RELEASE_NOTE_KINDS, releaseNoteArg } from './release-note.js';
 
 /**
  * MCP tool behavior hints. All four are required so every tool ships an
@@ -124,7 +124,9 @@ const ISSUE_ARG = { type: 'string', description: 'Issue identifier (e.g. ENG-123
 const PATCH_SCHEMA = {
   type: 'array',
   description:
-    'Description sections to change. Impact is the one plain-language line at the top saying who notices this work (mode replace). Observed lines must be "YYYY-MM-DD · <source: command, SHA or query> · <what it showed>". Done when lines must be checklist items ("- [ ] <check that proves it>"). Release note (mode replace, set_state and create_issue only) is the one line the release note prints for this ticket, written when the work ships: "<Added|Changed|Fixed|Removed|Security> · <Alpha|Gap Map|AI Potluck|Self-host> · <one sentence a visitor reads, second person, present tense> · flag: <PostHog flag key|none>", or NONE, which moves the ticket to the release-note-none label. Open questions changes only through comment kinds ask and answer.',
+    'Description sections to change. Impact is the one plain-language line at the top saying who notices this work (mode replace). Observed lines must be "YYYY-MM-DD · <source: command, SHA or query> · <what it showed>". Done when lines must be checklist items ("- [ ] <check that proves it>"). Release note (mode replace, set_state and create_issue only) is the one line the release note prints for this ticket, written when the work ships: "' +
+    `<${RELEASE_NOTE_KINDS.join('|')}> · <${RELEASE_NOTE_AREAS.join('|')}>` +
+    ' · <one sentence a visitor reads, second person, present tense> · flag: <PostHog flag key|none>", or NONE, which moves the ticket to the release-note-none label. Open questions changes only through comment kinds ask and answer.',
   items: {
     type: 'object',
     properties: {

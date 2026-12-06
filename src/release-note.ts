@@ -1,5 +1,6 @@
 import type { Gql } from './graphql.js';
 import type { Finding } from './sections.js';
+import releaseNote from './release-note.json' with { type: 'json' };
 
 /**
  * Whether a ticket belongs in the release notes, decided once by whoever writes the ticket, as a
@@ -93,13 +94,15 @@ export function releaseNoteLabelChanges(
 // ── the ## Release note line ─────────────────────────────────────────────────────────────────────
 
 export const RELEASE_NOTE_SECTION = 'Release note';
-export const RELEASE_NOTE_KINDS = ['Added', 'Changed', 'Fixed', 'Removed', 'Security'] as const;
-export const RELEASE_NOTE_AREAS = ['Alpha', 'Gap Map', 'AI Potluck', 'Self-host'] as const;
+// The kinds and areas live in release-note.json, which ships in dist/ so a client (Currentbot's draft card)
+// reads the same list this server checks against instead of keeping a copy.
+export const RELEASE_NOTE_KINDS: readonly string[] = releaseNote.kinds;
+export const RELEASE_NOTE_AREAS: readonly string[] = releaseNote.areas;
 export const RELEASE_NOTE_FORMAT = `"<${RELEASE_NOTE_KINDS.join('|')}> · <${RELEASE_NOTE_AREAS.join('|')}> · <one sentence a visitor reads> · flag: <key|none>", or "NONE"`;
 
 export interface ReleaseNoteLine {
-  kind: (typeof RELEASE_NOTE_KINDS)[number];
-  area: (typeof RELEASE_NOTE_AREAS)[number];
+  kind: string;
+  area: string;
   sentence: string;
   /** The PostHog flag gating it, or null for "flag: none". */
   flag: string | null;
@@ -125,8 +128,8 @@ export function parseReleaseNoteLine(
     };
   const [kind = '', area = '', sentence = '', flagPart = ''] = parts;
   const errors: string[] = [];
-  const kindOk = (RELEASE_NOTE_KINDS as readonly string[]).includes(kind);
-  const areaOk = (RELEASE_NOTE_AREAS as readonly string[]).includes(area);
+  const kindOk = RELEASE_NOTE_KINDS.includes(kind);
+  const areaOk = RELEASE_NOTE_AREAS.includes(area);
   if (!kindOk) errors.push(`kind "${kind}" is not one of ${RELEASE_NOTE_KINDS.join(', ')}`);
   if (!areaOk) errors.push(`area "${area}" is not one of ${RELEASE_NOTE_AREAS.join(', ')}`);
   if (sentence.length < 10)
@@ -138,8 +141,8 @@ export function parseReleaseNoteLine(
   if (errors.length > 0 || !kindOk || !areaOk || !flag) return { errors };
   return {
     line: {
-      kind: kind as ReleaseNoteLine['kind'],
-      area: area as ReleaseNoteLine['area'],
+      kind,
+      area,
       sentence,
       flag: flag === 'none' ? null : flag,
     },

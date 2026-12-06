@@ -1,6 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { refusalText } from './refusal.js';
 import { buildStructuredContent, convertToolDefinition } from './tool-schema.js';
 import type { Elicitor } from './sign-off.js';
 import type { MCPToolDefinition } from './tools.js';
@@ -54,7 +55,7 @@ export async function runServer(
         content: [
           {
             type: 'text',
-            text: `Error: ${error instanceof Error ? error.message : String(error)}`,
+            text: refusalText(error),
           },
         ],
         isError: true,

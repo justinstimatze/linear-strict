@@ -1,4 +1,5 @@
 import type { Gql } from './graphql.js';
+import { UpstreamError } from './refusal.js';
 
 export const LINEAR_API_URL = 'https://api.linear.app/graphql';
 
@@ -13,7 +14,7 @@ const BASE_RETRY_DELAY_MS = 1_000;
 /** Gateway statuses Linear's edge returns while the API behind it is briefly unreachable. */
 const GATEWAY_STATUSES = [502, 503, 504];
 
-class GatewayError extends Error {}
+class GatewayError extends UpstreamError {}
 
 /** A query, or the `{ … }` shorthand for one. Only these are retried after a gateway error. */
 function isRead(query: string) {
@@ -35,7 +36,7 @@ interface GraphQLError {
   extensions?: { code?: string; type?: string; userPresentableMessage?: string };
 }
 
-class RateLimited extends Error {
+class RateLimited extends UpstreamError {
   readonly resetAt: number | undefined;
   constructor(resetAt: number | undefined) {
     super(
@@ -86,7 +87,7 @@ export function linearGql(options: LinearGqlOptions): Gql {
       );
     if (limited) throw new RateLimited(resetAt(response.headers, now()));
     if (errors.length > 0) {
-      throw new Error(
+      throw new UpstreamError(
         errors
           .map(
             (error) => error.extensions?.userPresentableMessage ?? error.message ?? 'unknown error',
@@ -98,9 +99,9 @@ export function linearGql(options: LinearGqlOptions): Gql {
       const message = `Linear API returned HTTP ${String(response.status)}`;
       throw GATEWAY_STATUSES.includes(response.status)
         ? new GatewayError(message)
-        : new Error(message);
+        : new UpstreamError(message);
     }
-    if (body?.data === undefined) throw new Error('Linear API returned no data');
+    if (body?.data === undefined) throw new UpstreamError('Linear API returned no data');
     return body.data;
   };
 

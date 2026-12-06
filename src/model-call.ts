@@ -10,6 +10,7 @@
  * always first and byte-identical, so it is the prefix they would cache.
  */
 import { resolveJudgeKey } from './judge-key.js';
+import { UpstreamError } from './refusal.js';
 import { type ApiUsage, logUsage } from './usage-log.js';
 
 export type ModelApi = 'anthropic' | 'openai';
@@ -116,7 +117,9 @@ function anthropicCall(route: ModelRoute, post: typeof fetch): StructuredCall {
       error?: { message?: string };
     };
     if (!response.ok)
-      throw new Error(`${String(response.status)} ${body.error?.message ?? response.statusText}`);
+      throw new UpstreamError(
+        `${String(response.status)} ${body.error?.message ?? response.statusText}`,
+      );
     logUsage(request.call, request.model, body.usage);
     if (body.stop_reason === 'refusal') return { stop: 'refusal' };
     if (body.stop_reason === 'max_tokens') return { stop: 'max_tokens' };
@@ -161,7 +164,7 @@ function openaiCall(route: ModelRoute, post: typeof fetch): StructuredCall {
     };
     if (!response.ok) {
       const message = typeof body.error === 'string' ? body.error : body.error?.message;
-      throw new Error(`${String(response.status)} ${message ?? response.statusText}`);
+      throw new UpstreamError(`${String(response.status)} ${message ?? response.statusText}`);
     }
     const cached = body.usage?.prompt_tokens_details?.cached_tokens ?? 0;
     logUsage(
