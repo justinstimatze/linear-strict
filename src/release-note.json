@@ -1,0 +1,4 @@
+{
+  "kinds": ["Added", "Changed", "Fixed", "Removed", "Security"],
+  "areas": ["Alpha", "Gap Map", "AI Potluck", "Self-host"]
+}
