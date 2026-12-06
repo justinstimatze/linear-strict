@@ -689,7 +689,7 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
   {
     name: 'create_issue',
     description:
-      "Create a ticket. Before filing, ask whether the work is part of a ticket that already exists: widening that ticket, or filing under it with parent, keeps one change in one place. A new ticket needs a home, parent or project_id, and ends up in a project: a sub-ticket goes in its parent's, and a parent with no project is refused until it has one. A team with no open projects is exempt. Without a parent, the server finds the team's open tickets closest to this one and refuses until you've placed the work: under one of them (parent), into one of them (widen it and file nothing), or apart from all of them (new_because and distinct_from). The result lists what you filed on this team that no agent has taken up; filing a ticket is not doing the work, so see each into a queue. Its description is built from named sections (Observed, Cause, Fix, Done when), checked the same way set_state checks them. Include a Done when section if the ticket will be closed through set_status. Where the workspace has the release-note label pair, release_note is required, except on the agents' own team, where it defaults to none.",
+      "Create a ticket. Before filing, ask whether the work is part of a ticket that already exists: widening that ticket, or filing under it with parent, keeps one change in one place. A new ticket needs a home, parent or project_id, and ends up in a project: a sub-ticket goes in its parent's, and a parent with no project is refused until it has one. A team with no open projects is exempt, and so is a ticket filed with triage into the team's Triage state. Without a parent, the server finds the team's open tickets closest to this one and refuses until you've placed the work: under one of them (parent), into one of them (widen it and file nothing), or apart from all of them (new_because and distinct_from). The result lists what you filed on this team that no agent has taken up; filing a ticket is not doing the work, so see each into a queue. Its description is built from named sections (Observed, Cause, Fix, Done when), checked the same way set_state checks them. Include a Done when section if the ticket will be closed through set_status. Where the workspace has the release-note label pair, release_note is required, except on the agents' own team, where it defaults to none.",
     input_schema: {
       type: 'object',
       properties: {
@@ -737,6 +737,11 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
           items: { type: 'string' },
           description:
             'People to add as watchers once the ticket exists, resolved like set_fields add_subscribers before anything is filed',
+        },
+        triage: {
+          type: 'boolean',
+          description:
+            "File into the team's Triage state, for a request whose project you can't tell: it then needs no parent or project_id, since whoever triages it gives it one. The check for close open tickets still applies. Refused on a team with triage off.",
         },
       },
       required: ['team', 'title'],
@@ -1043,6 +1048,7 @@ export function strictToolHandlers(
         noticed_by: opt(args, 'noticed_by'),
         release_note: releaseNoteArg(args['release_note']),
         subscribers: strings(args, 'subscribers'),
+        triage: bool(args, 'triage'),
       }),
     ),
   };

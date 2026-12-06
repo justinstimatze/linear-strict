@@ -123,7 +123,7 @@ const ISSUE_REF_QUERY = `query StrictIssueRef($id: String!) { issue(id: $id) { i
 const USER_ACCESS_QUERY = `query StrictUserAccess($id: String!) {
   user(id: $id) { id guest teams(first: 100) { nodes { id } } }
 }`;
-const TEAM_STATES_BY_ID_QUERY = `query StrictTeamStatesById($id: String!) {
+export const TEAM_STATES_BY_ID_QUERY = `query StrictTeamStatesById($id: String!) {
   team(id: $id) { states(first: 100) { nodes { id name type } } }
 }`;
 

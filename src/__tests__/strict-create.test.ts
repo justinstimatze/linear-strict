@@ -75,6 +75,49 @@ describe('create_issue', () => {
     expect(result.home_note).toMatch(/no open projects/);
   });
 
+  it("files into the team's Triage state with no parent or project", async () => {
+    const { state, strict } = setup({ projects: [{ id: 'p-alpha', name: 'Alpha launch' }] });
+    state.states.unshift({ id: 's-triage', name: 'Triage', type: 'triage' });
+    const result = await strict.createIssue({
+      team: 'ENG',
+      title: 'Logs keep chats',
+      triage: true,
+    });
+    expect(state.created).toEqual([
+      { teamId: 't-1', title: 'Logs keep chats', stateId: 's-triage' },
+    ]);
+    expect(result.home_note).toMatch(/Triage without a project/);
+  });
+
+  it('still refuses a homeless ticket filed without triage, into the default state', async () => {
+    const { state, strict } = setup({ projects: [{ id: 'p-alpha', name: 'Alpha launch' }] });
+    state.states.unshift({ id: 's-triage', name: 'Triage', type: 'triage' });
+    await expect(strict.createIssue({ team: 'ENG', title: 'Logs keep chats' })).rejects.toThrow(
+      /needs a home/,
+    );
+    expect(state.created).toEqual([]);
+  });
+
+  it('keeps the close-ticket check for a Triage filing', async () => {
+    const { state, strict } = setup({
+      projects: [{ id: 'p-alpha', name: 'Alpha launch' }],
+      closeTickets: close,
+    });
+    state.states.unshift({ id: 's-triage', name: 'Triage', type: 'triage' });
+    const attempt = strict.createIssue({ team: 'ENG', title: 'Logs keep chats', triage: true });
+    await expect(attempt).rejects.toMatchObject({ name: 'OverlapRefusal' });
+    await expect(attempt).rejects.not.toThrow(/needs a home/);
+    expect(state.created).toEqual([]);
+  });
+
+  it('refuses triage on a team with triage off, naming its states', async () => {
+    const { state, strict } = setup({ projects: [{ id: 'p-alpha', name: 'Alpha launch' }] });
+    await expect(
+      strict.createIssue({ team: 'ENG', title: 'Logs keep chats', triage: true }),
+    ).rejects.toThrow(/ENG has no Triage state.*Todo, In Progress/);
+    expect(state.created).toEqual([]);
+  });
+
   it('subscribes the named watchers once the ticket exists', async () => {
     const { state, strict } = setup({ projects: [] });
     const result = await strict.createIssue({
