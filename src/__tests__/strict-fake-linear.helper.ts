@@ -732,6 +732,7 @@ export function fakeGql(state: FakeState): Gql {
           },
         };
       case 'StrictTeamStatesById': {
+        if (variables['id'] === 't-1') return { team: { states: { nodes: state.states } } };
         const team = state.teams.find((candidate) => candidate.id === variables['id']);
         return { team: team ? { states: { nodes: team.states } } : null };
       }

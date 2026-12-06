@@ -5,6 +5,7 @@ import {
   type Person,
   resolveFields,
   resolveSubscribers,
+  TEAM_STATES_BY_ID_QUERY,
 } from './fields.js';
 import type { ClaimRecord, ClaimStore } from './claims.js';
 import { diffOps, lineDiff } from './diff.js';
@@ -230,6 +231,8 @@ export interface CreateIssueArgs {
   /** Whether a visitor to production will notice this once it ships. */
   release_note?: ReleaseNote | undefined; /** People to subscribe as watchers. */
   subscribers?: string[] | undefined;
+  /** File into the team's triage-type state, where whoever triages it gives it a home. */
+  triage?: boolean | undefined;
 }
 
 export interface StrictLinearOptions {
@@ -2526,18 +2529,37 @@ export class StrictLinear {
       if (refused) problems.push(refused);
     }
 
+    // Triage is the team's inbox: whoever triages a ticket there gives it its project, so a ticket
+    // filed into it needs no home yet. It still goes through the check for close open tickets below.
+    let triageStateId: string | undefined;
+    if (args.triage) {
+      const data = await this.gql<{
+        team: { states: { nodes: { id: string; name: string; type: string }[] } } | null;
+      }>(TEAM_STATES_BY_ID_QUERY, { id: team.id });
+      const states = data.team?.states.nodes ?? [];
+      triageStateId = states.find((state) => state.type === 'triage')?.id;
+      if (!triageStateId)
+        problems.push(
+          `triage: ${team.key} has no Triage state (triage is off for the team), so drop triage and pass parent or project_id. States: ${states.map((state) => state.name).join(', ')}`,
+        );
+    }
+
     const parent = args.parent ? await this.core(args.parent) : undefined;
     const parentId = parent?.id;
     let home: Awaited<ReturnType<typeof this.home>> | undefined;
-    try {
-      home = await this.home(
-        team,
-        parent,
-        args.project_id,
-        `${args.title.trim()}\n\n${description ?? ''}`,
-      );
-    } catch (error) {
-      problems.push(errorMessage(error));
+    if (args.triage && !parent && !args.project_id) {
+      home = { note: `filed into ${team.key}'s Triage without a project; triage gives it one` };
+    } else {
+      try {
+        home = await this.home(
+          team,
+          parent,
+          args.project_id,
+          `${args.title.trim()}\n\n${description ?? ''}`,
+        );
+      } catch (error) {
+        problems.push(errorMessage(error));
+      }
     }
 
     // A sub-ticket has already said what it belongs to; anything else is checked against the open tickets.
@@ -2584,6 +2606,7 @@ export class StrictLinear {
       ...(description !== undefined ? { description } : {}),
       ...(projectId ? { projectId } : {}),
       ...(parentId ? { parentId } : {}),
+      ...(triageStateId ? { stateId: triageStateId } : {}),
       ...(releaseNotePair && releaseNote && releaseNotePair.ids[releaseNote]
         ? { labelIds: [releaseNotePair.ids[releaseNote]] }
         : {}),
