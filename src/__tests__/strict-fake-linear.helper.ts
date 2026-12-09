@@ -406,6 +406,7 @@ export function fakeGql(state: FakeState): Gql {
         );
         return { issue: found ?? null };
       }
+      case 'StrictAskUsers':
       case 'StrictUsers': {
         const filter = variables['filter'] as { id?: { eq: string }; or?: Filter[] };
         const nodes = state.users.filter((user) =>

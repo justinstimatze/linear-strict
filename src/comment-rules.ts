@@ -145,7 +145,12 @@ export function patchSummary(patch: SectionPatch[]) {
   return patch.map((p) => `${p.section} (${p.mode})`);
 }
 
-const SERVER_TRAILER_LINE = /^(Asking \S+|Description updated: .*)$/;
+/** Ends the Asking line of an ask whose ask_to names nobody in the workspace. */
+export const NOT_NOTIFIED = '(matches no workspace member, so nobody was notified)';
+
+const SERVER_TRAILER_LINE = new RegExp(
+  `^(Asking @\\S+|Asking .+ ${NOT_NOTIFIED.replace(/[()]/g, '\\$&')}|Description updated: .*)$`,
+);
 
 /**
  * An edited comment: the original header line, which carries the kind, the date and the row it

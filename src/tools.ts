@@ -502,7 +502,7 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
         ask_to: {
           type: 'string',
           description:
-            'For kind ask: who should answer, as a name, handle or email of one member. Written as an @mention that notifies them; refused if it is not exactly one member.',
+            'For kind ask: who should answer, as a name, handle or email. One member is written as an @mention that notifies them. A name no member has (an outside person, a team, a role) is posted as text, and the comment and its row say nobody was notified. Refused, so retry: a name matching several members, a deactivated member, or a name wrapped in a link.',
         },
         closed_by: {
           type: 'string',

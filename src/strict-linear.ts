@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
   type FieldChanges,
-  findUser,
   type Person,
   resolveFields,
   resolveMentions,
@@ -144,6 +143,7 @@ import {
   patchSummary,
   rewriteMentions,
   questionFor,
+  NOT_NOTIFIED,
 } from './comment-rules.js';
 import {
   type ListIssuesArgs,
@@ -376,6 +376,11 @@ function wholeDescriptionSha(text: string) {
 
 /** How many descriptions a server remembers by hash, to diff a stale base against. */
 const REMEMBERED_DESCRIPTIONS = 500;
+
+/** ask_to's lookup, deactivated members included, so one can be told apart from a non-member. */
+const ASK_USERS_QUERY = `query StrictAskUsers($filter: UserFilter!) {
+  users(first: 10, includeDisabled: true, filter: $filter) { nodes { name displayName email active } }
+}`;
 
 export class StrictLinear {
   private readonly gql: Gql;
@@ -1719,8 +1724,10 @@ export class StrictLinear {
       args.kind === 'closed_by' && args.closed_by
         ? await this.closingIssue(issue, args.closed_by)
         : null;
-    const asked =
-      args.kind === 'ask' && args.ask_to ? await this.askedHandle(args.ask_to, viewer) : null;
+    const target =
+      args.kind === 'ask' && args.ask_to ? await this.askTarget(args.ask_to, viewer) : null;
+    const asked = target && 'handle' in target ? target.handle : null;
+    const unreached = target && 'name' in target ? target.name : null;
     const { body, mentioned } = await this.withMentions(typed);
     const parent = args.parent ? await this.threadRoot(issue, args.parent) : null;
 
@@ -1728,12 +1735,16 @@ export class StrictLinear {
     const date = this.today();
     const subject = questionId ?? closedBy?.identifier;
     const header = `🤖 ${label} · ${date} · ${args.kind}${subject ? ` ${subject}` : ''}`;
-    const askLine = asked ? `\n\nAsking @${asked}` : '';
+    const askLine = asked
+      ? `\n\nAsking @${asked}`
+      : unreached
+        ? `\n\nAsking ${unreached} ${NOT_NOTIFIED}`
+        : '';
     const patchNote =
       patch.length > 0 ? `\n\nDescription updated: ${patchSummary(patch).join(', ')}.` : '';
     const draft: CommentDraft = {
       issue,
-      args: { ...args, body },
+      args: { ...args, body, ...(unreached ? { ask_to: `${unreached} (not notified)` } : {}) },
       patch,
       description,
       date,
@@ -1753,6 +1764,12 @@ export class StrictLinear {
       ...posted,
       ...(parent ? { reply_to: parent.id } : {}),
       ...(notified.length > 0 ? { mentioned: [...new Set(notified)] } : {}),
+      ...(unreached
+        ? {
+            ask_to_notified: false,
+            ask_to_note: `"${unreached}" matches no workspace member, so the question was posted and the ticket says nobody was notified. Reach them another way, or ask a member.`,
+          }
+        : {}),
     };
   }
 
@@ -1984,17 +2001,49 @@ export class StrictLinear {
     return found.issue;
   }
 
-  // ask_to is written as an @handle line, which Linear turns into a mention that notifies the
-  // person, the same as an @name in the body. A name that isn't exactly one member is refused alike.
-  private async askedHandle(askTo: string, viewer: Viewer) {
-    try {
-      return (await findUser(this.gql, askTo, viewer)).displayName;
-    } catch (error) {
+  /**
+   * Who an ask is put to. One active member is written as an @handle line, which Linear turns into
+   * a mention that notifies them. A name no member has (an outside person, a team, a role) is
+   * posted as text, and the comment and its question row say nobody was notified. A name a retry
+   * fixes is refused: a link around a name or email, several members, or a deactivated one.
+   */
+  private async askTarget(
+    askTo: string,
+    viewer: Viewer,
+  ): Promise<{ handle: string } | { name: string }> {
+    const wanted = askTo.trim().replace(/\s+/g, ' ');
+    if (/\]\(|mailto:|^<.*>$/.test(wanted)) {
+      const email = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(wanted)?.[0];
       throw new Error(
-        `Nothing was written: ask_to ${errorMessage(error)} ask_to mentions and notifies who should answer, so it must name one member; name anyone else in the body.`,
-        { cause: error },
+        `Nothing was written: ask_to is written as a link (${wanted}). Pass the bare ${email ? `email, ${email}` : 'name or email'}.`,
       );
     }
+    if (wanted.toLowerCase() === 'me') return { handle: viewer.name };
+    const { users } = await this.gql<{
+      users: {
+        nodes: { name: string; displayName: string; email: string | null; active: boolean }[];
+      };
+    }>(ASK_USERS_QUERY, {
+      filter: {
+        or: [
+          { name: { eqIgnoreCase: wanted } },
+          { displayName: { eqIgnoreCase: wanted } },
+          { email: { eqIgnoreCase: wanted } },
+        ],
+      },
+    });
+    const active = users.nodes.filter((user) => user.active);
+    const [only] = active;
+    if (only && active.length === 1) return { handle: only.displayName };
+    if (active.length > 1)
+      throw new Error(
+        `Nothing was written: ask_to "${wanted}" matches ${String(active.length)} members: ${active.map((u) => `${u.name} <${u.email ?? u.displayName}>`).join(', ')}. Pass the email of the one who should answer.`,
+      );
+    if (users.nodes.length > 0)
+      throw new Error(
+        `Nothing was written: ask_to "${wanted}" is a deactivated member, so a mention can't reach them. Ask someone active, or leave out ask_to and name them in the body.`,
+      );
+    return { name: wanted };
   }
 
   // A correction's patch lands before its comment: if the comment then

@@ -317,12 +317,47 @@ describe('@mentions', () => {
     ).toEqual(['grace', 'ada']);
   });
 
-  it('refuses an ask_to that names nobody, like an @name, writing nothing', async () => {
+  it('posts an ask_to that names no member, saying on the ticket that nobody was notified', async () => {
     const { state, strict } = people();
-    await expect(
-      strict.comment('ENG-1', { kind: 'ask', body: 'Per file?', ask_to: 'Zed' }),
-    ).rejects.toThrow(/Nothing was written: ask_to No active user "Zed"/);
+    const result = await strict.comment('ENG-1', {
+      kind: 'ask',
+      body: 'Per file?',
+      ask_to: 'the design agency',
+    });
+    expect(state.comments[0]?.body).toMatch(
+      /\n\nAsking the design agency \(matches no workspace member, so nobody was notified\)$/,
+    );
+    expect(state.issue.description).toMatch(/Q1 · OPEN .* → the design agency \(not notified\) · /);
+    expect(result).toMatchObject({ ask_to_notified: false });
+    expect(result).not.toHaveProperty('mentioned');
+  });
+
+  it('refuses an ask_to a retry fixes, writing nothing', async () => {
+    const { state, strict } = people([
+      {
+        id: 'u-ada2',
+        name: 'Ada Byron',
+        displayName: 'ada',
+        email: 'byron@example.com',
+        active: true,
+      },
+      { id: 'u-old', name: 'Ola', displayName: 'ola', email: 'ola@example.com', active: false },
+    ]);
+    const ask = (ask_to: string) =>
+      strict.comment('ENG-1', { kind: 'ask', body: 'Per file?', ask_to });
+    await expect(ask('ada')).rejects.toThrow(/"ada" matches 2 members: .*Pass the email/);
+    await expect(ask('Ola')).rejects.toThrow(/"Ola" is a deactivated member/);
+    await expect(ask('[grace@example.com](<mailto:grace@example.com>)')).rejects.toThrow(
+      /written as a link .* Pass the bare email, grace@example.com/,
+    );
     expect(commentCreates(state)).toEqual([]);
+  });
+
+  it("keeps an unnotified ask's Asking line through an edit", () => {
+    const original = `🤖 agent-a · 2026-12-08 · ask Q1\n\nPer file?\n\nAsking the design agency ${rules.NOT_NOTIFIED}`;
+    expect(rules.editedCommentText(original, 'Per file, or per upload?')).toBe(
+      `🤖 agent-a · 2026-12-08 · ask Q1\n\nPer file, or per upload?\n\nAsking the design agency ${rules.NOT_NOTIFIED}`,
+    );
   });
 
   it('writes ask_to as an @handle mention and reports it', async () => {
