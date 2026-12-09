@@ -83,7 +83,7 @@ describe('OAuth token endpoint client', () => {
     });
 
     it('does not embed the client secret or code in error messages', async () => {
-      fetchSpy.mockResolvedValueOnce(jsonResponse(400, { error: 'invalid_grant' }));
+      fetchSpy.mockResolvedValue(jsonResponse(400, { error: 'invalid_grant' }));
 
       await expect(
         exchangeAuthorizationCode({
@@ -108,6 +108,7 @@ describe('OAuth token endpoint client', () => {
           throw error;
         }),
       ).rejects.toThrow();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
     });
 
     it('rejects responses with invalid JSON', async () => {
