@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `set_status` to a completed state names every Done gate problem in one refusal, numbered under "Refusing to move", instead of stopping at the first. A caller used to need one retry per problem to find them all. A `## Checks` section is still refused on its own.
 - `create_issue` takes `triage: true`: the ticket is filed into the team's triage-type state with no parent or project, since whoever triages it gives it one. The check for close open tickets still runs, and a team with triage off refuses the option. An intake agent that can't tell which project a request belongs to can now file it instead of guessing one.
 - `attach_file(issue, path, title?)`: uploads an image and attaches it to the ticket, so an intake agent can put a reporter's screenshot on what it files. It reads only from the directories `LINEAR_STRICT_ATTACH_DIRS` names, and only PNG, JPEG, GIF or WebP bytes up to 10 MB; unset, the tool is off. The same image attached twice finds the first attachment.
 - `find_overlaps` takes `title` and `sections`, as `create_issue` does, and builds the description with the same code, so a caller never rebuilds the description to make `overlap_check` match. `text` still works for free text.

@@ -929,6 +929,32 @@ describe('claim and the Done gate', () => {
     await expect(strict.setStatus('ENG-1', 'Done')).resolves.toMatchObject({ state: 'Done' });
   });
 
+  it('names every Done gate problem in one refusal', async () => {
+    const { state, strict } = setup();
+    state.attachments.push({
+      title: 'Fix it',
+      url: 'https://github.com/o/r/pull/12',
+      sourceType: 'github',
+      metadata: { number: 12, status: 'open', draft: false },
+    });
+    await strict.setState('ENG-1', [
+      {
+        section: 'Done when',
+        mode: 'replace',
+        body: '- [x] `npm test` passes · `npm test` → 142 passed\n- [x] shipped · PR #12\n- [ ] the answer is in Portuguese',
+      },
+    ]);
+    const refusal = strict.setStatus('ENG-1', 'Done');
+    await expect(refusal).rejects.toThrow(/^Refusing to move ENG-1 to Done\. 3 things to fix/);
+    await expect(refusal).rejects.toThrow(
+      /1\. no claim by .*\n\n2\. 1 Done when item is not ticked/s,
+    );
+    await expect(refusal).rejects.toThrow(
+      /3\. a ticked Done when item cites PR #12, which is open/,
+    );
+    expect(state.issue.stateId).toBe('s-todo');
+  });
+
   it('passes a cited PR whose merge status Linear did not give, and says so', async () => {
     const { state, strict } = setup();
     state.attachments.push({
