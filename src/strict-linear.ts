@@ -2013,7 +2013,13 @@ export class StrictLinear {
   ): Promise<{ handle: string } | { name: string }> {
     const wanted = askTo.trim().replace(/\s+/g, ' ');
     if (/\]\(|mailto:|^<.*>$/.test(wanted)) {
-      const email = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(wanted)?.[0];
+      const email = wanted
+        .split(/[\s<>()[\]]/)
+        .map((part) => part.replace(/^mailto:/, ''))
+        .find((part) => {
+          const at = part.indexOf('@');
+          return at > 0 && at === part.lastIndexOf('@') && part.indexOf('.', at) > at + 1;
+        });
       throw new Error(
         `Nothing was written: ask_to is written as a link (${wanted}). Pass the bare ${email ? `email, ${email}` : 'name or email'}.`,
       );

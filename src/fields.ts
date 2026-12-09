@@ -456,10 +456,7 @@ export async function resolveFields(
 
   const pullRequests = (changes.link_prs ?? []).map((raw) => {
     // A link copied from the PR's files or commits tab still names the PR.
-    const url = raw
-      .trim()
-      .replace(/[?#].*$/, '')
-      .replace(/(\/pull\/\d+)\/.*$/, '$1');
+    const url = pullRequestUrl(raw);
     if (!GITHUB_PR.test(url)) {
       throw new Error(
         `link_prs: "${raw}" is not a GitHub pull request URL. Pass one like https://github.com/owner/repo/pull/123.`,
@@ -512,6 +509,21 @@ export async function resolveSubscribers(
       people.push({ id: user.id, label: nameOf(user) });
   }
   return people;
+}
+
+/**
+ * A pasted PR link cut back to the PR itself: the query, the fragment and any tab after the number
+ * go. Plain string scanning, since a regex here backtracks on a long pasted link.
+ */
+function pullRequestUrl(raw: string) {
+  let url = raw.trim();
+  const cut = [url.indexOf('?'), url.indexOf('#')].filter((i) => i >= 0);
+  if (cut.length > 0) url = url.slice(0, Math.min(...cut));
+  const pull = url.indexOf('/pull/');
+  if (pull < 0) return url;
+  let end = pull + '/pull/'.length;
+  while (url.charCodeAt(end) >= 48 && url.charCodeAt(end) <= 57) end++;
+  return end < url.length && url[end] === '/' ? url.slice(0, end) : url;
 }
 
 export async function findUser(

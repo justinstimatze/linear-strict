@@ -148,9 +148,14 @@ export function patchSummary(patch: SectionPatch[]) {
 /** Ends the Asking line of an ask whose ask_to names no active member of the workspace. */
 export const NOT_NOTIFIED = '(no active workspace member, so nobody was notified)';
 
-const SERVER_TRAILER_LINE = new RegExp(
-  `^(Asking @\\S+|Asking .+ ${NOT_NOTIFIED.replace(/[()]/g, '\\$&')}|Description updated: .*)$`,
-);
+/** A line the server appended to a comment: who an ask was put to, or the sections a patch changed. */
+function serverTrailerLine(line: string) {
+  return (
+    /^Asking @\S+$/.test(line) ||
+    (line.startsWith('Asking ') && line.endsWith(` ${NOT_NOTIFIED}`)) ||
+    line.startsWith('Description updated: ')
+  );
+}
 
 /**
  * An edited comment: the original header line, which carries the kind, the date and the row it
@@ -161,7 +166,7 @@ export function editedCommentText(original: string, body: string) {
   const lines = original.trim().split('\n');
   const header = lines.shift() ?? '';
   const trailer: string[] = [];
-  while (lines.length > 0 && SERVER_TRAILER_LINE.test(lines.at(-1)?.trim() ?? '')) {
+  while (lines.length > 0 && serverTrailerLine(lines.at(-1)?.trim() ?? '')) {
     trailer.unshift(lines.pop()?.trim() ?? '');
     while (lines.length > 0 && lines.at(-1)?.trim() === '') lines.pop();
   }
