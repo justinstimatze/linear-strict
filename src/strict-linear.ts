@@ -377,7 +377,7 @@ function wholeDescriptionSha(text: string) {
 /** How many descriptions a server remembers by hash, to diff a stale base against. */
 const REMEMBERED_DESCRIPTIONS = 500;
 
-/** ask_to's lookup, deactivated members included, so one can be told apart from a non-member. */
+/** ask_to's lookup. Deactivated accounts come back too, so an active one is never mistaken for none. */
 const ASK_USERS_QUERY = `query StrictAskUsers($filter: UserFilter!) {
   users(first: 10, includeDisabled: true, filter: $filter) { nodes { name displayName email active } }
 }`;
@@ -1767,7 +1767,7 @@ export class StrictLinear {
       ...(unreached
         ? {
             ask_to_notified: false,
-            ask_to_note: `"${unreached}" matches no workspace member, so the question was posted and the ticket says nobody was notified. Reach them another way, or ask a member.`,
+            ask_to_note: `"${unreached}" is no active workspace member, so the question was posted and the ticket says nobody was notified. Reach them another way, or ask a member.`,
           }
         : {}),
     };
@@ -2003,9 +2003,9 @@ export class StrictLinear {
 
   /**
    * Who an ask is put to. One active member is written as an @handle line, which Linear turns into
-   * a mention that notifies them. A name no member has (an outside person, a team, a role) is
-   * posted as text, and the comment and its question row say nobody was notified. A name a retry
-   * fixes is refused: a link around a name or email, several members, or a deactivated one.
+   * a mention that notifies them. A name with no active member (an outside person, a deactivated
+   * account, a team, a role) is posted as text, and the comment and its question row say nobody was
+   * notified. A name a retry fixes is refused: a link around a name or email, or several members.
    */
   private async askTarget(
     askTo: string,
@@ -2039,10 +2039,8 @@ export class StrictLinear {
       throw new Error(
         `Nothing was written: ask_to "${wanted}" matches ${String(active.length)} members: ${active.map((u) => `${u.name} <${u.email ?? u.displayName}>`).join(', ')}. Pass the email of the one who should answer.`,
       );
-    if (users.nodes.length > 0)
-      throw new Error(
-        `Nothing was written: ask_to "${wanted}" is a deactivated member, so a mention can't reach them. Ask someone active, or leave out ask_to and name them in the body.`,
-      );
+    // A deactivated account (often someone outside who has left) can't be mentioned, and a retry
+    // can only drop the name, so it is posted like any other name with no active member.
     return { name: wanted };
   }
 

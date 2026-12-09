@@ -145,8 +145,8 @@ export function patchSummary(patch: SectionPatch[]) {
   return patch.map((p) => `${p.section} (${p.mode})`);
 }
 
-/** Ends the Asking line of an ask whose ask_to names nobody in the workspace. */
-export const NOT_NOTIFIED = '(matches no workspace member, so nobody was notified)';
+/** Ends the Asking line of an ask whose ask_to names no active member of the workspace. */
+export const NOT_NOTIFIED = '(no active workspace member, so nobody was notified)';
 
 const SERVER_TRAILER_LINE = new RegExp(
   `^(Asking @\\S+|Asking .+ ${NOT_NOTIFIED.replace(/[()]/g, '\\$&')}|Description updated: .*)$`,

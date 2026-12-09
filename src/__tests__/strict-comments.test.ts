@@ -325,7 +325,7 @@ describe('@mentions', () => {
       ask_to: 'the design agency',
     });
     expect(state.comments[0]?.body).toMatch(
-      /\n\nAsking the design agency \(matches no workspace member, so nobody was notified\)$/,
+      /\n\nAsking the design agency \(no active workspace member, so nobody was notified\)$/,
     );
     expect(state.issue.description).toMatch(/Q1 · OPEN .* → the design agency \(not notified\) · /);
     expect(result).toMatchObject({ ask_to_notified: false });
@@ -341,16 +341,24 @@ describe('@mentions', () => {
         email: 'byron@example.com',
         active: true,
       },
-      { id: 'u-old', name: 'Ola', displayName: 'ola', email: 'ola@example.com', active: false },
     ]);
     const ask = (ask_to: string) =>
       strict.comment('ENG-1', { kind: 'ask', body: 'Per file?', ask_to });
     await expect(ask('ada')).rejects.toThrow(/"ada" matches 2 members: .*Pass the email/);
-    await expect(ask('Ola')).rejects.toThrow(/"Ola" is a deactivated member/);
     await expect(ask('[grace@example.com](<mailto:grace@example.com>)')).rejects.toThrow(
       /written as a link .* Pass the bare email, grace@example.com/,
     );
     expect(commentCreates(state)).toEqual([]);
+  });
+
+  it('posts an ask_to naming a deactivated account like a non-member', async () => {
+    const { state, strict } = people([
+      { id: 'u-old', name: 'Ola', displayName: 'ola', email: 'ola@example.com', active: false },
+    ]);
+    const result = await strict.comment('ENG-1', { kind: 'ask', body: 'Per file?', ask_to: 'Ola' });
+    expect(state.comments[0]?.body).toMatch(/\n\nAsking Ola \(no active workspace member/);
+    expect(state.issue.description).toMatch(/→ Ola \(not notified\) · /);
+    expect(result).toMatchObject({ ask_to_notified: false });
   });
 
   it("keeps an unnotified ask's Asking line through an edit", () => {
