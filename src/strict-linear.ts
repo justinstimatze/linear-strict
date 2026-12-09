@@ -2182,7 +2182,8 @@ export class StrictLinear {
    * the current description, every item ticked with a citation, and every
    * cited PR merged, and, when linked PRs merged, one of them into the main
    * branch. Returns the cited PRs whose merge status is unknown, and whether
-   * the linked PRs couldn't be read for the main-branch check.
+   * the linked PRs couldn't be read for the main-branch check. Every
+   * problem but a Checks section is named in one refusal.
    */
   private async checkDoneGate(
     issue: IssueCore,
@@ -2201,53 +2202,62 @@ export class StrictLinear {
         `Refusing to move ${issue.identifier} to ${stateName}: it has a ## Checks section, and the grader closes tickets with Checks once every check has its evidence (a walk's pass, a reader's value, a run or proof). Nothing to do here but the work each check names; ${TICKED_BY_GRADER}.`,
       );
     }
+    // Every other problem is collected, so one refusal names all of them.
+    const problems: string[] = [];
     if (!doneWhen?.trim()) {
-      throw new Error(
+      problems.push(
         `Refusing to move ${issue.identifier} to ${stateName}: the description has no Done when section, so nothing says what finished means. Add one with set_state (checklist items that each name the check that proves it), then retry.`,
       );
     }
     const claim = this.claims.get(issue.id, viewer.id);
     if (!claim) {
-      throw new Error(
+      problems.push(
         `Refusing to move ${issue.identifier} to ${stateName}: no claim by ${viewer.name} is recorded, so there is nothing to check the description against. Claim it, re-read it, then retry.`,
       );
-    }
-    const status = this.claimStatus(claim, issue.description ?? '');
-    if (status.edited_since_claim) {
-      throw new Error(
-        `Refusing to move ${issue.identifier} to ${stateName}: the description changed since your claim at ${claim.claimedAt}. Check the work against it, then claim again to acknowledge it.\n\n${status.diff_since_claim}`,
-      );
+    } else {
+      const status = this.claimStatus(claim, issue.description ?? '');
+      if (status.edited_since_claim)
+        problems.push(
+          `Refusing to move ${issue.identifier} to ${stateName}: the description changed since your claim at ${claim.claimedAt}. Check the work against it, then claim again to acknowledge it.\n\n${status.diff_since_claim}`,
+        );
     }
     const open = doneWhenItems(issue.description ?? '', UNTICKED);
     if (open.length > 0) {
-      throw new Error(
+      problems.push(
         `Refusing to move ${issue.identifier} to ${stateName}: ${String(open.length)} Done when item${open.length === 1 ? ' is' : 's are'} not ticked:\n${open.map((item) => `- [ ] ${item}`).join('\n')}\n\nRun each check, add what it showed to Observed, and tick the item with set_state (replace the Done when section). If an item no longer applies, drop it with set_state and a descope_reason; your user is asked to approve it.`,
       );
     }
     const uncited = uncitedTicks(issue.description ?? '');
     if (uncited.length > 0) {
-      throw new Error(
+      problems.push(
         `Refusing to move ${issue.identifier} to ${stateName}: ${String(uncited.length)} ticked Done when item${uncited.length === 1 ? ' does' : 's do'} not cite what showed ${uncited.length === 1 ? 'it' : 'them'} true:\n${uncited.map(({ item, reason }) => `- [x] ${item} (${reason})`).join('\n')}\n\n${CITING}`,
       );
     }
     const attachments = await this.soft<AttachmentNode>('attachments', ATTACHMENTS_QUERY, issue.id);
     const prs = pullRequests(attachments.nodes);
-    const { unchecked, injuryDrafts } = citedPullRequestsMerged(
-      prs,
-      issue.identifier,
-      stateName,
-      issue.description ?? '',
-      this.mainBranch,
-    );
+    let unchecked: string[] = [];
+    let injuryDrafts: string[] = [];
+    try {
+      ({ unchecked, injuryDrafts } = citedPullRequestsMerged(
+        prs,
+        issue.identifier,
+        stateName,
+        issue.description ?? '',
+        this.mainBranch,
+      ));
+    } catch (error) {
+      problems.push(errorMessage(error));
+    }
     const offMain = mergedOffMain(prs, this.mainBranch, issue.releases?.nodes ?? []);
     if (offMain) {
       const where = offMain
         .map((pr) => `PR #${String(pr.number)} into ${pr.targetBranch ?? ''}`)
         .join(', ');
-      throw new Error(
+      problems.push(
         `Refusing to move ${issue.identifier} to ${stateName}: its linked PRs merged only into other branches (${where}), and Done means the work is on ${this.mainBranch}. If it has reached ${this.mainBranch}, find the PR that took it there, confirm the merge commit is on ${this.mainBranch} (git merge-base --is-ancestor <sha> origin/${this.mainBranch}), link that PR with set_fields link_prs, and retry. If it hasn't, move it to a state for merged work waiting to ship (states: ${states.join(', ')}).`,
       );
     }
+    if (problems.length > 0) refuseMove(issue.identifier, stateName, problems);
     const branchUnchecked = attachments.omitted.length > 0;
     return { unchecked, branchUnchecked, injuryDrafts };
   }
@@ -2722,6 +2732,20 @@ function refuseAll(problems: string[], overlap?: OverlapRefusal): never {
   throw overlap
     ? new OverlapRefusal(message, overlap.candidates, overlap.missing)
     : new Error(message);
+}
+
+/**
+ * One error for every problem the Done gate found. A lone one is thrown as it is; several are
+ * numbered under one "Refusing to move", so the caller fixes them all before the retry.
+ */
+function refuseMove(identifier: string, stateName: string, problems: string[]): never {
+  if (problems.length === 1) throw new Error(problems[0]);
+  const lead = `Refusing to move ${identifier} to ${stateName}`;
+  throw new Error(
+    `${lead}. ${String(problems.length)} things to fix before the retry:\n\n${problems
+      .map((m, i) => `${String(i + 1)}. ${m.replace(`${lead}: `, '')}`)
+      .join('\n\n')}`,
+  );
 }
 
 /**
