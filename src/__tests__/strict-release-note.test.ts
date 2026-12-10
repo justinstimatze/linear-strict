@@ -198,7 +198,7 @@ describe('parseReleaseNoteLine', () => {
     expect(
       bad('Improved · Chat · Streams resume after a dropped connection. · flag: none'),
     ).toMatch(/kind "Improved"[\s\S]*area "Chat"/);
-    expect(bad('Fixed · Alpha · Fixes CUR-123 for everyone here. · flag: none')).toMatch(
+    expect(bad('Fixed · Alpha · Fixes ABC-123 for everyone here. · flag: none')).toMatch(
       /ticket id/,
     );
     expect(bad('Fixed · Alpha · Streams resume after a drop. · no flag')).toMatch(/flag: <key>/);
