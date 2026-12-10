@@ -216,7 +216,7 @@ function withTrailingBreakpoint(
   messages: Anthropic.Messages.MessageParam[],
 ): Anthropic.Messages.MessageParam[] {
   const last = messages.at(-1);
-  if (!last) return messages;
+  if (!last || last.role === 'system') return messages;
   const blocks: Anthropic.Messages.ContentBlockParam[] =
     typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : [...last.content];
   const tail = blocks.at(-1);
