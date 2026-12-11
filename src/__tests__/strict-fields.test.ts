@@ -186,6 +186,75 @@ describe('set_fields', () => {
   });
 });
 
+describe('set_fields removing links', () => {
+  const others = [
+    { id: 'issue-2', identifier: 'ENG-2' },
+    { id: 'issue-3', identifier: 'ENG-3' },
+    { id: 'issue-4', identifier: 'ENG-4' },
+  ];
+
+  it('removes only the named related relations, whichever ticket they were added from', async () => {
+    const { state, strict } = setup({
+      others,
+      relations: [
+        { issueId: 'issue-1', relatedIssueId: 'issue-2', type: 'related' },
+        { issueId: 'issue-3', relatedIssueId: 'issue-1', type: 'related' },
+        { issueId: 'issue-1', relatedIssueId: 'issue-4', type: 'related' },
+        { issueId: 'issue-1', relatedIssueId: 'issue-2', type: 'blocks' },
+      ],
+    });
+    const result = await strict.setFields('ENG-1', { unrelate: ['ENG-2', 'ENG-3'] });
+    expect(state.relations).toEqual([
+      { issueId: 'issue-1', relatedIssueId: 'issue-4', type: 'related' },
+      { issueId: 'issue-1', relatedIssueId: 'issue-2', type: 'blocks' },
+    ]);
+    expect(result.removed).toEqual(['related to ENG-2', 'related to ENG-3']);
+    expect(state.updates).toEqual([]);
+  });
+
+  it('names a ticket that was not related instead of failing', async () => {
+    const { state, strict } = setup({ others });
+    const result = await strict.setFields('ENG-1', { unrelate: ['ENG-2'] });
+    expect(result.not_found).toEqual(['related to ENG-2']);
+    expect(result.removed).toBeUndefined();
+    expect(state.relations).toEqual([]);
+  });
+
+  it('unlinks the named PR and leaves every other attachment', async () => {
+    const pr = 'https://github.com/acme/app/pull/12';
+    const kept = 'https://github.com/acme/app/pull/13';
+    const { state, strict } = setup({
+      attachments: [
+        { title: 'PR 12', url: pr, sourceType: 'github', metadata: {} },
+        { title: 'PR 13', url: kept, sourceType: 'github', metadata: {} },
+        {
+          title: 'Slack thread',
+          url: 'https://acme.slack.com/archives/C1/p1',
+          sourceType: 'slack',
+          metadata: {},
+        },
+      ],
+    });
+    const result = await strict.setFields('ENG-1', { unlink_prs: [`${pr}/files`] });
+    expect(state.attachments.map((a) => a.url)).toEqual([
+      kept,
+      'https://acme.slack.com/archives/C1/p1',
+    ]);
+    expect(result.removed).toEqual([pr]);
+  });
+
+  it('refuses a URL that is not a pull request before removing anything', async () => {
+    const { state, strict } = setup({
+      others,
+      relations: [{ issueId: 'issue-1', relatedIssueId: 'issue-2', type: 'related' }],
+    });
+    await expect(
+      strict.setFields('ENG-1', { unrelate: ['ENG-2'], unlink_prs: ['https://example.com/x'] }),
+    ).rejects.toThrow(/unlink_prs: .* is not a GitHub pull request URL/);
+    expect(state.relations).toHaveLength(1);
+  });
+});
+
 describe('set_fields subscribers', () => {
   it('subscribes and unsubscribes each named person, one call per person', async () => {
     const { state, strict } = setup({ subscribers: ['u-grace'] });
