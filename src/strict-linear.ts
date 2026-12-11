@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   type FieldChanges,
   type Person,
+  pullRequestUrl,
   resolveFields,
   resolveMentions,
   resolveSubscribers,
@@ -90,6 +91,8 @@ import {
   ATTACH_FILE,
   SLACK_LINK,
   RELATION_CREATE,
+  RELATION_DELETE,
+  ATTACHMENT_DELETE,
   RELATIONS_QUERY,
   ISSUE_SUBSCRIBE,
   ISSUE_UNSUBSCRIBE,
@@ -2197,13 +2200,22 @@ export class StrictLinear {
         remove_labels: [...(changes.remove_labels ?? []), ...remove.filter(has)],
       };
     }
-    const { input, changed, relations, pullRequests, delegateTakenFrom, subscribe, unsubscribe } =
-      await resolveFields(
-        this.gql,
-        issue,
-        { ...viewer, principalId: this.principal?.userId },
-        changes,
-      );
+    const {
+      input,
+      changed,
+      relations,
+      pullRequests,
+      unrelate,
+      unlinkPullRequests,
+      delegateTakenFrom,
+      subscribe,
+      unsubscribe,
+    } = await resolveFields(
+      this.gql,
+      issue,
+      { ...viewer, principalId: this.principal?.userId },
+      changes,
+    );
 
     let updatedAt = issue.updatedAt;
     let identifier = issue.identifier;
@@ -2298,12 +2310,103 @@ export class StrictLinear {
         );
       }
     }
+
+    // Removal is for taking back links this ticket was given: a related relation either way round,
+    // and a PR attachment by URL. Blocking relations are left alone, since unrelate names "related".
+    const removed: string[] = [];
+    const absent: string[] = [];
+    const landedBefore = () => [...changed, ...added, ...linked.map((pr) => pr.url), ...removed];
+    if (unrelate.length > 0) {
+      const [outgoing, incoming] = await Promise.all([
+        paginate<RelationNode>(
+          'relations',
+          this.connection<RelationNode>(RELATIONS_QUERY, issue.id, 'relations'),
+        ),
+        paginate<InverseRelationNode>(
+          'inverseRelations',
+          this.connection<InverseRelationNode>(
+            INVERSE_RELATIONS_QUERY,
+            issue.id,
+            'inverseRelations',
+          ),
+        ),
+      ]);
+      for (const other of unrelate) {
+        const ids = [
+          ...outgoing.nodes
+            .filter((r) => r.type === 'related' && r.relatedIssue.identifier === other.identifier)
+            .map((r) => r.id),
+          ...incoming.nodes
+            .filter((r) => r.type === 'related' && r.issue.identifier === other.identifier)
+            .map((r) => r.id),
+        ];
+        if (ids.length === 0) {
+          absent.push(`related to ${other.identifier}`);
+          continue;
+        }
+        for (const id of ids) {
+          try {
+            const data = await this.gql<{ issueRelationDelete: { success: boolean } }>(
+              RELATION_DELETE,
+              { id },
+            );
+            if (!data.issueRelationDelete.success)
+              throw new Error('Linear reported issueRelationDelete as unsuccessful');
+          } catch (error) {
+            const before = landedBefore();
+            throw new Error(
+              `${before.length > 0 ? `These landed: ${before.join(', ')}. ` : ''}Removing the relation to ${other.identifier} failed: ${errorMessage(error)}`,
+              { cause: error },
+            );
+          }
+        }
+        removed.push(`related to ${other.identifier}`);
+      }
+    }
+    if (unlinkPullRequests.length > 0) {
+      const existing = await this.gql<{
+        issue: { attachments: { nodes: { id: string; url: string }[] } } | null;
+      }>(ISSUE_ATTACHMENTS_QUERY, { id: issue.id });
+      const nodes = existing.issue?.attachments.nodes ?? [];
+      for (const url of unlinkPullRequests) {
+        const matches = nodes.filter((a) => pullRequestUrl(a.url) === url);
+        if (matches.length === 0) {
+          absent.push(url);
+          continue;
+        }
+        for (const attachment of matches) {
+          try {
+            const data = await this.gql<{ attachmentDelete: { success: boolean } }>(
+              ATTACHMENT_DELETE,
+              { id: attachment.id },
+            );
+            if (!data.attachmentDelete.success)
+              throw new Error('Linear reported attachmentDelete as unsuccessful');
+          } catch (error) {
+            const before = landedBefore();
+            throw new Error(
+              `${before.length > 0 ? `These landed: ${before.join(', ')}. ` : ''}Unlinking ${url} failed: ${errorMessage(error)}`,
+              { cause: error },
+            );
+          }
+        }
+        removed.push(url);
+      }
+    }
     return {
       identifier,
       ...(identifier !== issue.identifier ? { moved_from: issue.identifier } : {}),
       changed,
       ...(takeOverComment ? { take_over_comment: takeOverComment } : {}),
       ...(added.length > 0 ? { relations_added: added } : {}),
+      ...(removed.length > 0 ? { removed } : {}),
+      ...(absent.length > 0
+        ? {
+            not_found: absent,
+            not_found_note:
+              'These were not linked to this ticket, so nothing was removed for them.',
+          }
+        : {}),
       ...(subscribed.length > 0 ? { subscribers_added: subscribed } : {}),
       ...(unsubscribed.length > 0 ? { subscribers_removed: unsubscribed } : {}),
       ...(linked.length > 0

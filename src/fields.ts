@@ -30,6 +30,10 @@ export interface FieldChanges {
   blocked_by?: string[] | undefined;
   /** GitHub pull request URLs to link. */
   link_prs?: string[] | undefined;
+  /** Issue identifiers whose related relation with this ticket to remove, in either direction. */
+  unrelate?: string[] | undefined;
+  /** GitHub pull request URLs to unlink from this ticket. */
+  unlink_prs?: string[] | undefined;
   /** People to add as watchers, resolved like assignee. */
   add_subscribers?: string[] | undefined;
   remove_subscribers?: string[] | undefined;
@@ -84,6 +88,10 @@ export interface ResolvedFields {
   relations: RelationToAdd[];
   /** GitHub pull request URLs to link, checked for form. */
   pullRequests: string[];
+  /** Tickets whose related relation with this one to remove. */
+  unrelate: { id: string; identifier: string }[];
+  /** GitHub pull request URLs to unlink, checked for form. */
+  unlinkPullRequests: string[];
   /** The agent a delegation was taken from on the owner's behalf, for the audit comment. */
   delegateTakenFrom?: string | undefined;
   /** People to subscribe and unsubscribe, one issueSubscribe or issueUnsubscribe each after the update. */
@@ -454,21 +462,33 @@ export async function resolveFields(
     false,
   );
 
-  const pullRequests = (changes.link_prs ?? []).map((raw) => {
-    // A link copied from the PR's files or commits tab still names the PR.
-    const url = pullRequestUrl(raw);
-    if (!GITHUB_PR.test(url)) {
-      throw new Error(
-        `link_prs: "${raw}" is not a GitHub pull request URL. Pass one like https://github.com/owner/repo/pull/123.`,
-      );
-    }
-    return url;
-  });
+  const prUrls = (field: 'link_prs' | 'unlink_prs') =>
+    (changes[field] ?? []).map((raw) => {
+      // A link copied from the PR's files or commits tab still names the PR.
+      const url = pullRequestUrl(raw);
+      if (!GITHUB_PR.test(url)) {
+        throw new Error(
+          `${field}: "${raw}" is not a GitHub pull request URL. Pass one like https://github.com/owner/repo/pull/123.`,
+        );
+      }
+      return url;
+    });
+  const pullRequests = prUrls('link_prs');
+  const unlinkPullRequests = prUrls('unlink_prs');
+
+  const unrelate: { id: string; identifier: string }[] = [];
+  for (const ref of changes.unrelate ?? []) {
+    const other = await findIssue(gql, ref);
+    if (other.id === issue.id) throw new Error('unrelate names this same ticket');
+    unrelate.push({ id: other.id, identifier: other.identifier });
+  }
 
   if (
     changed.length === 0 &&
     relations.length === 0 &&
     pullRequests.length === 0 &&
+    unrelate.length === 0 &&
+    unlinkPullRequests.length === 0 &&
     subscribe.length === 0 &&
     unsubscribe.length === 0
   ) {
@@ -476,7 +496,17 @@ export async function resolveFields(
       'Pass at least one field to change. The description changes through set_state, and the workflow state through set_status.',
     );
   }
-  return { input, changed, relations, pullRequests, delegateTakenFrom, subscribe, unsubscribe };
+  return {
+    input,
+    changed,
+    relations,
+    pullRequests,
+    unrelate,
+    unlinkPullRequests,
+    delegateTakenFrom,
+    subscribe,
+    unsubscribe,
+  };
 }
 
 /**
@@ -515,7 +545,7 @@ export async function resolveSubscribers(
  * A pasted PR link cut back to the PR itself: the query, the fragment and any tab after the number
  * go. Plain string scanning, since a regex here backtracks on a long pasted link.
  */
-function pullRequestUrl(raw: string) {
+export function pullRequestUrl(raw: string) {
   let url = raw.trim();
   const cut = [url.indexOf('?'), url.indexOf('#')].filter((i) => i >= 0);
   if (cut.length > 0) url = url.slice(0, Math.min(...cut));

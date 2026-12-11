@@ -656,6 +656,18 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
           description:
             "GitHub pull request URLs to link to this ticket, such as the promotion PR that carried the work to main. Linear's GitHub integration then records where each merged, which the Done gate reads.",
         },
+        unrelate: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'Issue identifiers whose related relation with this ticket to remove, whichever ticket it was added from. One not related is named in not_found.',
+        },
+        unlink_prs: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'GitHub pull request URLs to unlink from this ticket. One not linked is named in not_found.',
+        },
         add_subscribers: {
           type: 'array',
           items: { type: 'string' },
@@ -907,6 +919,8 @@ function fieldChanges(args: Args): FieldChanges {
     blocks: strings(args, 'blocks'),
     blocked_by: strings(args, 'blocked_by'),
     link_prs: strings(args, 'link_prs'),
+    unrelate: strings(args, 'unrelate'),
+    unlink_prs: strings(args, 'unlink_prs'),
     add_subscribers: strings(args, 'add_subscribers'),
     remove_subscribers: strings(args, 'remove_subscribers'),
     team: opt(args, 'team'),

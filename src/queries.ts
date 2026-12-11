@@ -131,6 +131,10 @@ export const SUBSCRIBERS_QUERY = connectionQuery('subscribers', 'id name display
 export const RELATION_CREATE = `mutation StrictRelationCreate($input: IssueRelationCreateInput!) {
   issueRelationCreate(input: $input) { success }
 }`;
+export const RELATION_DELETE = `mutation StrictRelationDelete($id: String!) {
+  issueRelationDelete(id: $id) { success }
+}`;
+export const ATTACHMENT_DELETE = `mutation StrictAttachmentDelete($id: String!) { attachmentDelete(id: $id) { success } }`;
 
 export const TEAM_BY_KEY_QUERY = `query StrictTeamByKey($key: String!) {
   teams(filter: { key: { eqIgnoreCase: $key } }) { nodes { id key name } }
