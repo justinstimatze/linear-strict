@@ -2,6 +2,18 @@ import type { Gql } from '../graphql.js';
 import type { PmNode } from '../prosemirror.js';
 import { MARKER_URLS } from '../marker.js';
 
+// Linear's relation ids stay put when another relation is deleted, so the fake hands out one per object.
+const relationIds = new WeakMap<object, string>();
+let relationCount = 0;
+function relationId(relation: object) {
+  let id = relationIds.get(relation);
+  if (!id) {
+    id = `r-${String(++relationCount)}`;
+    relationIds.set(relation, id);
+  }
+  return id;
+}
+
 /**
  * An in-memory stand-in for the slice of Linear's GraphQL API the strict
  * tools use. Requests are dispatched on the operation name in the query.
@@ -631,8 +643,8 @@ export function fakeGql(state: FakeState): Gql {
             relations: page(
               state.relations
                 .filter((relation) => relation.issueId === issue.id)
-                .map((relation, i) => ({
-                  id: `r-${String(i)}`,
+                .map((relation) => ({
+                  id: relationId(relation),
                   type: relation.type,
                   relatedIssue: {
                     identifier:
@@ -646,6 +658,40 @@ export function fakeGql(state: FakeState): Gql {
           },
         };
       case 'StrictIssue_inverseRelations':
+        return {
+          issue: {
+            inverseRelations: page(
+              state.relations
+                .filter((relation) => relation.relatedIssueId === issue.id)
+                .map((relation) => ({
+                  id: relationId(relation),
+                  type: relation.type,
+                  issue: {
+                    identifier:
+                      state.others.find((other) => other.id === relation.issueId)?.identifier ??
+                      relation.issueId,
+                    title: '',
+                  },
+                })),
+              variables,
+            ),
+          },
+        };
+      case 'StrictRelationDelete': {
+        const index = state.relations.findIndex(
+          (relation) => relationId(relation) === variables['id'],
+        );
+        if (index < 0) throw new Error(`fake Linear has no relation ${String(variables['id'])}`);
+        state.relations.splice(index, 1);
+        return { issueRelationDelete: { success: true } };
+      }
+      case 'StrictAttachmentDelete': {
+        const index = Number(String(variables['id']).slice('a-'.length));
+        if (!state.attachments[index])
+          throw new Error(`fake Linear has no attachment ${String(variables['id'])}`);
+        state.attachments.splice(index, 1);
+        return { attachmentDelete: { success: true } };
+      }
       case 'StrictIssue_children': {
         const field = operation.slice('StrictIssue_'.length);
         return {
