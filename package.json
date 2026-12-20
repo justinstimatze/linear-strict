@@ -58,7 +58,7 @@
     "url": "https://github.com/justinstimatze/linear-strict/issues"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2"
+    "@modelcontextprotocol/sdk": "^1.32.3"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.22.0",
