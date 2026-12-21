@@ -13,7 +13,7 @@ import { type ModelApi, structuredCall } from './model-call.js';
 /** Longest noticed_by, so the claim reads as one plain sentence. */
 export const NOTICED_BY_MAX = 300;
 
-export const DEFAULT_ROUTE_MODEL = 'claude-sonnet-5-5';
+export const DEFAULT_ROUTE_MODEL = 'claude-sonnet-5-6';
 
 export interface TeamRouting {
   /** Team keys whose tickets are about the product people use, upper case. */
