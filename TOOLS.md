@@ -38,7 +38,7 @@ The description's past versions, from the snapshots Linear saves as the descript
 
 ### `list_issues`
 
-Every ticket matching the filters, in one call. The server pages through Linear to the end, so there is no cursor to stop following: the answer holds `total`, `by_state` (a count per workflow state), and one row per ticket under `columns` (identifier, title, state, assignee, delegate, `updatedAt`). There are no description excerpts; read a ticket with `get_issue` before acting on it.
+Every ticket matching the filters, in one call. The server pages through Linear to the end, so there is no cursor to stop following: the answer holds `total`, `by_state` (a count per workflow state), and one row per ticket under `columns` (identifier, title, state, assignee, delegate, `updatedAt`, priority by name, and `dueDate`, null when unset). There are no description excerpts; read a ticket with `get_issue` before acting on it.
 
 A failed page is refused outright rather than answered with part of the set, and so is a set of more than 2,000 tickets, with the filters to narrow it by.
 

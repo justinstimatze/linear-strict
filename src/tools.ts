@@ -191,7 +191,7 @@ export const strictToolDefinitions: MCPToolDefinition[] = [
   {
     name: 'list_issues',
     description:
-      'Every ticket matching the filters, in one call: the server pages through Linear to the end, so the answer is the whole set (total, by_state, and one row per ticket under columns). Rows hold identifier, title, state, assignee, delegate and updatedAt; there are no description excerpts, so read a ticket with get_issue before acting on it. More than 2000 matches is refused; narrow with open, state, cycle, project, label, assignee_is_me or delegate_is_me. When a task covers a set, work every row.',
+      'Every ticket matching the filters, in one call: the server pages through Linear to the end, so the answer is the whole set (total, by_state, and one row per ticket under columns). Rows hold identifier, title, state, assignee, delegate, updatedAt, priority (none, urgent, high, medium or low) and dueDate (null when unset); there are no description excerpts, so read a ticket with get_issue before acting on it. More than 2000 matches is refused; narrow with open, state, cycle, project, label, assignee_is_me or delegate_is_me. When a task covers a set, work every row.',
     input_schema: {
       type: 'object',
       properties: {
