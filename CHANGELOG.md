@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-27
 
 - `list_issues` rows carry `priority` (by name) and `dueDate`, added after the existing columns, so an agent asked what is overdue or most urgent can answer from the list.
 - `set_status` to a completed state names every Done gate problem in one refusal, numbered under "Refusing to move", instead of stopping at the first. A caller used to need one retry per problem to find them all. A `## Checks` section is still refused on its own.
