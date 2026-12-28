@@ -140,7 +140,7 @@ export const ISSUE_CREATE = `mutation StrictIssueCreate($input: IssueCreateInput
   issueCreate(input: $input) { success issue { id identifier url title } }
 }`;
 
-export const LIST_FIELDS = `identifier title updatedAt state { name type } assignee { name } delegate { name }`;
+export const LIST_FIELDS = `identifier title updatedAt priority dueDate state { name type } assignee { name } delegate { name }`;
 
 export const SEARCH_ISSUES_QUERY = `query StrictSearch($term: String!, $first: Int, $after: String, $filter: IssueFilter) {
   searchIssues(term: $term, first: $first, after: $after, filter: $filter) { nodes { ${LIST_FIELDS} } ${PAGE_INFO} }

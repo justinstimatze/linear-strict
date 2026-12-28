@@ -100,7 +100,7 @@ export interface Person {
 const GITHUB_PR = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PRIORITIES = ['none', 'urgent', 'high', 'medium', 'low'];
+export const PRIORITIES = ['none', 'urgent', 'high', 'medium', 'low'];
 
 const USERS_QUERY = `query StrictUsers($filter: UserFilter!) {
   users(first: 10, filter: $filter) { nodes { id name displayName email active url } }

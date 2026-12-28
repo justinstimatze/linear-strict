@@ -2,6 +2,7 @@ import type { Gql } from '../graphql.js';
 import { memoryClaimStore } from '../claims.js';
 import { StrictLinear } from '../strict-linear.js';
 import { StrictWorkspace } from '../workspace.js';
+import { LIST_ISSUES_QUERY, SEARCH_ISSUES_QUERY } from '../queries.js';
 
 interface Call {
   op: string;
@@ -359,6 +360,8 @@ describe('list_issues returns the whole set', () => {
     identifier: `ENG-${String(n)}`,
     title: `Ticket ${String(n)}`,
     updatedAt: '2026-09-27T00:00:00.000Z',
+    priority: 0,
+    dueDate: null as string | null,
     state: { name: state, type: 'unstarted' },
     assignee: null,
     delegate: null,
@@ -385,9 +388,28 @@ describe('list_issues returns the whole set', () => {
       'assignee',
       'delegate',
       'updatedAt',
+      'priority',
+      'dueDate',
     ]);
     expect(result.rows.map((row) => row[0])).toEqual(['ENG-1', 'ENG-2', 'ENG-3', 'ENG-4']);
     expect(result).not.toHaveProperty('next_cursor');
+  });
+
+  it('asks Linear for priority and due date and gives both on every row', async () => {
+    const { gql } = fakeGql(() => ({
+      issues: page(
+        [{ ...ticket(1, 'Todo'), priority: 1, dueDate: '2026-09-20' }, ticket(2, 'Todo')],
+        null,
+      ),
+    }));
+    const strict = new StrictLinear({ gql, claims: memoryClaimStore() });
+    const result = await strict.listIssues({ team: 'ENG' });
+    expect(LIST_ISSUES_QUERY).toMatch(/\bpriority dueDate\b/);
+    expect(SEARCH_ISSUES_QUERY).toMatch(/\bpriority dueDate\b/);
+    expect(result.rows.map((row) => row.slice(-2))).toEqual([
+      ['urgent', '2026-09-20'],
+      ['none', null],
+    ]);
   });
 
   it('refuses rather than return part of the set when a later page fails', async () => {

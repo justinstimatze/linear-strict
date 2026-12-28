@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-27
 
+- `list_issues` rows carry `priority` (by name) and `dueDate`, added after the existing columns, so an agent asked what is overdue or most urgent can answer from the list.
 - `set_status` to a completed state names every Done gate problem in one refusal, numbered under "Refusing to move", instead of stopping at the first. A caller used to need one retry per problem to find them all. A `## Checks` section is still refused on its own.
 - Rewording a ticket's existing Impact line now needs the same sign-off as a Done when descope: `set_state` with `descope_reason` and `descope_risk`, a yes from the person (or the judge), and a `descope` comment recording the old and new line and who approved it. The question shows `Impact today` and `Impact becomes`. Setting the first Impact line, through `set_state` or `create_issue`, and a change only in whitespace need nothing; a `comment` patch that rewords it is refused and pointed at `set_state`.
 - `comment` takes `parent`, a comment id, its 8-character URL prefix or its URL, and replies in that comment's thread. A reply to a reply goes under the comment that opened the thread. `parent` used to be refused with a pointer to `set_fields`, whose `parent` is a ticket's.

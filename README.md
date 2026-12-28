@@ -46,7 +46,7 @@ Linear keeps full history, yet agents working from it drift:
 2. Add the server and the sign-off hooks:
 
    ```bash
-   npm install -g https://github.com/justinstimatze/linear-strict/releases/download/v0.2.0/linear-strict-0.2.0.tgz
+   npm install -g https://github.com/justinstimatze/linear-strict/releases/download/v0.3.0/linear-strict-0.3.0.tgz
    claude mcp add linear-strict -e LINEAR_API_TOKEN=<token> -- linear-strict
    linear-strict install
    ```
@@ -192,7 +192,7 @@ Each ticket this server has reconciled carries one attachment titled "linear-str
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `get_issue`                         | Whole ticket, plus `findings`, `drift`, `pull_requests`, `releases`, `claim` and `omitted`                                                                                                                   |
 | `description_history`               | Past versions of the description with who made each and a diff; `blame` names the version behind every current line                                                                                          |
-| `list_issues`                       | Every matching ticket in one call, paged to the end by the server: identifier, title, state, assignee, delegate and `updatedAt`, filterable by team, state, open, cycle and project; no description excerpts |
+| `list_issues`                       | Every matching ticket in one call, paged to the end by the server: identifier, title, state, assignee, delegate, `updatedAt`, priority and `dueDate`, filterable by team, state, open, cycle and project; no description excerpts |
 | `claim`                             | Take a ticket and snapshot its description; refuses one another agent holds                                                                                                                                  |
 | `check_claim`                       | Whether the description changed since your claim, with a diff                                                                                                                                                |
 | `set_state`                         | Patch description sections and/or move the reconciled marker                                                                                                                                                 |
